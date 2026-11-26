@@ -14,6 +14,7 @@ export const ATALHO_BUSCA = typeof navigator !== 'undefined' && /Mac|iPhone|iPad
 const PALAVRAS: Record<string, string> = {
   pecas: 'produto cadastro grade tamanho cor preco custo foto sku nova peca margem',
   entrada_compra: 'nota fiscal nf-e nfe xml compra fornecedor recebimento mercadoria rateio frete custo lancamento contas a pagar fornecedor liberar financeiro',
+  recebimento: 'recebimento fisico caixa chegou bipar bipagem coletor codigo de barras ean foto camera etiqueta fabricante preco original de por planilha fornecedor captura conferir peca chegada',
   grupos_produto: 'categoria classificacao departamento marca regras hierarquia arvore',
   consulta_estoque: 'ler etiqueta qr qrcode bipar camera celular consultar peca preco reserva reservada pedido expedicao envio disponivel',
   estoque: 'unidade fisica local qr numero curto baixa mover inventario saldo',

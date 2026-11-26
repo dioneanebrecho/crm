@@ -34,6 +34,7 @@ import Fluxo from './pages/Fluxo'
 import Gestao from './pages/Gestao'
 import GruposProduto from './pages/GruposProduto'
 import EntradaCompra from './pages/EntradaCompra'
+import Recebimento from './pages/Recebimento'
 import Natureza from './pages/Natureza'
 import CentroResultado from './pages/CentroResultado'
 import MovimentacaoFinanceira from './pages/MovimentacaoFinanceira'
@@ -76,6 +77,7 @@ const ITENS = [
   { id: 'assistente', rotulo: 'Assistente', grupo: 'Início', icone: <IFaisca /> },
   { id: 'fluxo', rotulo: 'Fluxo do processo', grupo: 'Início', icone: <IGrade /> },
   { id: 'entrada_compra', rotulo: 'Entrada de mercadoria', grupo: 'Compras e estoque', icone: <INota /> },
+  { id: 'recebimento', rotulo: 'Recebimento', grupo: 'Compras e estoque', icone: <IEtiqueta /> },
   { id: 'pecas', rotulo: 'Peças', grupo: 'Compras e estoque', icone: <IPecas /> },
   { id: 'consulta_estoque', rotulo: 'Consulta de estoque', grupo: 'Compras e estoque', icone: <IQr /> },
   { id: 'estoque', rotulo: 'Estoque', grupo: 'Compras e estoque', icone: <IEstoque /> },
@@ -107,6 +109,7 @@ const ITENS = [
   { id: 'faixa', rotulo: 'Faixa informativa', grupo: 'Configuração', icone: <IMarca /> },
 ] as const
 type Aba = (typeof ITENS)[number]['id']
+const HERDA: Record<string, string> = { recebimento: 'entrada_compra' }
 
 // Link do e-mail (recuperação/convite) chega com o resultado no # da URL. Lemos antes de o supabase-js limpar.
 const erroDoLink = (() => {
@@ -330,7 +333,9 @@ function Painel() {
   const perm = permMapa.perm
   definirEmpresaEstado(atual.id)
   const ctx = contexto(atual.id, atual.papeis, perm)
-  const visiveis = ITENS.filter((i) => perm === null ? (i.id !== 'permissoes' && i.id !== 'usuarios') || tem(atual.papeis, 'admin') : perm[i.id] !== undefined && perm[i.id] !== 'nenhum')
+  // Tela nova ainda sem linha em crm.cad_tela herda o nível de uma tela irmã (Recebimento segue a Entrada de mercadoria).
+  const nivelDe = (id: string) => perm?.[id] ?? (id in HERDA ? perm?.[HERDA[id]] : undefined)
+  const visiveis = ITENS.filter((i) => perm === null ? (i.id !== 'permissoes' && i.id !== 'usuarios') || tem(atual.papeis, 'admin') : nivelDe(i.id) !== undefined && nivelDe(i.id) !== 'nenhum')
   const abaAtual: Aba = visiveis.some((i) => i.id === aba) ? aba : (visiveis[0]?.id ?? 'pecas')
   const lista = abertas.filter((id) => visiveis.some((v) => v.id === id))
   if (!lista.includes(abaAtual) && visiveis.length > 0) lista.push(abaAtual)
@@ -341,6 +346,7 @@ function Painel() {
     switch (id) {
       case 'pecas': return <Pecas ctx={ctx} />
       case 'entrada_compra': return <EntradaCompra ctx={ctx} />
+      case 'recebimento': return <Recebimento ctx={ctx} />
       case 'grupos_produto': return <GruposProduto ctx={ctx} />
       case 'movimentacao_financeira': return <MovimentacaoFinanceira ctx={ctx} />
       case 'contas_bancarias': return <ContasBancarias ctx={ctx} />

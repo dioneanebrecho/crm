@@ -1,6 +1,6 @@
 # Manual do painel Ane Brechó
 
-Documentação v0.17.0 · atualizada em 22/12/2026. Gerado de src/ajuda/conteudo.ts; não edite este arquivo à mão.
+Documentação v0.18.0 · atualizada em 22/12/2026. Gerado de src/ajuda/conteudo.ts; não edite este arquivo à mão.
 
 ## Início
 
@@ -93,6 +93,33 @@ Documentação v0.17.0 · atualizada em 22/12/2026. Gerado de src/ajuda/conteudo
 3. **Peças** — As peças vêm abertas. Ajuste grupo, marca, características e grade, e use “Revisei: liberar peça”.
 4. **Rateio e financeiro** — Escolha o regime, lance rubricas extras se houver e confira as parcelas.
 5. **Confirmar** — Com todos os itens do checklist marcados, escolha o local do estoque e confirme.
+
+### Recebimento físico
+
+**O que é.** Dá entrada nas peças no momento em que a caixa chega, antes (ou sem) a nota fiscal. Cada peça é bipada pelo coletor ou fotografada pelo celular; o painel sugere o cadastro pela base de códigos, por capturas anteriores ou pela planilha do fornecedor, calcula o preço e imprime a etiqueta na hora. As unidades nascem “em recebimento” (não vendáveis) até a conciliação com a nota, a menos que um admin ou gestor libere a venda antes.
+
+**Caso de uso.** Chegaram 3 caixas da Tarsila sem a NF-e. Você abre “Novo recebimento”, escolhe o fornecedor (o cenário vem da configuração dele), informa 3 caixas e começa a bipar. A primeira camisa é nova: o selo mostra “Sem sugestão”, você digita o nome, o grupo é sugerido ao sair do campo, toca em M, abre “Ver no site do fabricante” para conferir o preço original, informa o custo provisório, toca em “Sugerir” e em “Salvar e imprimir”. Quando a mesma camisa aparece em outro tamanho, o código já vem como “Captura anterior”; quando volta noutro recebimento, como “Já cadastrada”.
+
+**Dicas**
+
+- O campo de código fica sempre pronto: o coletor Android funciona como teclado e o Enter dispara a busca. Se o foco estiver fora de um campo, basta bipar.
+- “Ler pela câmera” tira uma foto da etiqueta do fabricante, lê o código de barras da foto e guarda a foto como foto da etiqueta. Funciona no celular mesmo abrindo o painel por http na rede local.
+- Ctrl/⌘ + Enter em qualquer campo do formulário é o mesmo que “Salvar e imprimir”.
+- “Salvar pendente” guarda a captura sem etiqueta (falta preço, custo ou grupo). Pendentes impedem finalizar: etiquete ou descarte antes.
+- “Repetir última” copia os dados da captura anterior (mesmo modelo, outro tamanho ou outra cor): ajuste o tamanho e a quantidade e salve.
+- O botão U grava o tamanho como UNICO (tamanho único do catálogo).
+- A impressora escolhida fica lembrada neste aparelho. Se uma etiqueta já tiver sido impressa, o painel pede o motivo da reimpressão, como na tela Etiquetas.
+- Fotos ficam num armazenamento privado (a foto da etiqueta mostra o preço de fábrica) e só aparecem para quem tem acesso à empresa.
+- Configure o fornecedor (botão Fornecedor na sessão ou Configurar fornecedor na lista): marca padrão, site e plataforma, regra de preço (margem ou desconto sobre o original) e a planilha de produtos em CSV.
+- Estornar (admin ou gestor) desfaz uma captura etiquetada: as unidades saem do estoque. Não vale para unidade já reservada ou vendida.
+
+**Tutorial guiado**
+
+1. **Abrir** — Em “+ Novo recebimento”, escolha o fornecedor, confira o cenário, o local e o número de caixas.
+2. **Bipar** — Bipe o código de barras (ou use “Ler pela câmera”). O selo mostra de onde veio a sugestão.
+3. **Completar** — Confira nome, grupo, tamanho, custo e preço. Use “Sugerir” para o preço e marque “de/por” se a etiqueta deve mostrar o original.
+4. **Etiquetar** — “Salvar e imprimir” cria a peça e as unidades e manda as etiquetas para a fila. O formulário limpa e volta ao código.
+5. **Finalizar** — Com todas as capturas etiquetadas ou descartadas, clique em “Finalizar”. Admin ou gestor pode “Liberar venda” antes da conciliação.
 
 ### Peças
 

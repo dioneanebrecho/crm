@@ -1,0 +1,804 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Contexto } from '../App'
+import { api, brl, type Local } from '../api'
+import {
+  apiRecebimento, enviarFotoRecebimento, linkFabricante, urlsAssinadas,
+  type Captura, type Cenario, type CfgFornecedor, type DadosCaptura, type FontePreco, type FornecedorRec, type Foto,
+  type LinhaCatalogo, type OrigemSugestao, type PrecoSugerido, type Recebimento as Rec, type RecebimentoResumo, type Sugestao,
+} from '../apiRecebimento'
+import { apiImpressao } from '../apiImpressao'
+import { apiGrupos } from '../apiGrupos'
+import { ComboBusca, type OpcaoCombo } from '../ComboBusca'
+import { MarcaInput } from '../CampoMarca'
+import { bipeErro, bipeOk, lerCodigoDaFoto } from '../LeitorCodigo'
+import { useEstadoTela } from '../abas'
+import { ModalImprimir } from './Etiquetas'
+import { Campo, Modal, Titulo, useCarregar, Vazio } from '../ui'
+
+// Recebimento físico (pedido do recebimento por captura): a caixa chega, cada peça é bipada pelo coletor (que funciona
+// como teclado) ou fotografada pela câmera do celular, o formulário se preenche pela base, por capturas anteriores ou pela
+// planilha do fornecedor, e "Salvar e imprimir" cria a peça, as unidades (em recebimento) e manda a etiqueta para a fila.
+// A câmera usa <input type="file" capture>, não getUserMedia: funciona no celular abrindo o painel por http na rede local.
+
+const CSS = `
+.rf .cx { background: var(--card); border: 1px solid var(--borda); border-radius: 12px; padding: .8rem .9rem; margin: 0 0 .8rem; }
+.rf .cx > h2 { margin: 0 0 .6rem; font-size: 1rem; display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.rf .barra { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin: 0 0 .7rem; }
+.rf .barra .fim { margin-left: auto; }
+.rf .cards { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.rf .card { text-align: left; background: var(--card); border: 1px solid var(--borda); border-radius: 12px; padding: .7rem .8rem; cursor: pointer; color: var(--txt); display: grid; gap: .25rem; }
+.rf .card:hover { border-color: var(--marca); }
+.rf .card .l1 { display: flex; gap: .5rem; align-items: center; justify-content: space-between; font-weight: 700; }
+.rf .mudo { color: var(--mudo); font-size: .84rem; }
+.rf .st { padding: .1rem .55rem; border-radius: 999px; font-size: .72rem; font-weight: 700; white-space: nowrap; background: var(--card2); color: var(--mudo); }
+.rf .st.ok { background: rgba(92,201,138,.16); color: var(--ok); } .rf .st.pend { background: rgba(232,179,75,.18); color: var(--aviso); }
+.rf .st.x { background: var(--erro-bg); color: var(--erro); } .rf .st.i { background: var(--marca-suave); color: var(--txt); }
+.rf .cont { display: flex; gap: .4rem; flex-wrap: wrap; }
+.rf .cont span { background: var(--card2); border-radius: 8px; padding: .2rem .55rem; font-size: .82rem; } .rf .cont strong { font-variant-numeric: tabular-nums; }
+.rf .codigo { display: flex; gap: .4rem; align-items: stretch; }
+.rf .codigo input { flex: 1; font-size: 1.15rem; padding: .65rem .75rem; font-family: ui-monospace, monospace; letter-spacing: .03em; }
+.rf .cam { display: flex; gap: .4rem; flex-wrap: wrap; margin: .5rem 0 0; }
+.rf .cam label.botao-cam { display: inline-flex; align-items: center; gap: .35rem; padding: .5rem .8rem; border-radius: 10px; border: 1px solid var(--borda); background: var(--card2); cursor: pointer; font-weight: 600; font-size: .9rem; }
+.rf .cam input[type=file] { display: none; }
+.rf .origem { display: inline-flex; align-items: center; gap: .3rem; padding: .15rem .6rem; border-radius: 999px; font-size: .78rem; font-weight: 700; }
+.rf .origem.base { background: rgba(92,201,138,.16); color: var(--ok); } .rf .origem.captura_anterior { background: var(--marca-suave); color: var(--txt); }
+.rf .origem.planilha { background: rgba(79,182,215,.18); color: var(--txt); } .rf .origem.nenhuma { background: var(--card2); color: var(--mudo); }
+.rf .g { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem .7rem; margin: .6rem 0; align-items: start; }
+.rf .g > .s2 { grid-column: span 2; }
+@media (min-width: 900px) { .rf .g { grid-template-columns: repeat(4, minmax(0, 1fr)); } .rf .g > .s4 { grid-column: span 4; } }
+@media (max-width: 899px) { .rf .g > .s4 { grid-column: span 2; } }
+.rf .g .campo > span { font-size: .74rem; }
+.rf .tams { display: flex; gap: .3rem; flex-wrap: wrap; align-items: center; }
+.rf .tams button { min-width: 2.6rem; padding: .45rem .5rem; }
+.rf .tams button.sel { border-color: var(--marca); background: var(--marca); color: var(--on-marca); }
+.rf .tams input { width: 5.5rem; }
+.rf .linha { display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; }
+.rf .linha > input, .rf .linha > select { flex: 1 1 6rem; min-width: 0; }
+.rf .chk { display: inline-flex; gap: .35rem; align-items: center; font-size: .85rem; }
+.rf .sug { display: flex; gap: .35rem; flex-wrap: wrap; margin-top: .3rem; }
+.rf .sug button { font-size: .8rem; padding: .25rem .55rem; }
+.rf .eco { font-size: .85rem; color: var(--ok); font-weight: 700; }
+.rf .acoes-cap { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .6rem; }
+.rf .acoes-cap .prim { flex: 1 1 220px; padding: .75rem 1rem; font-size: 1.02rem; font-weight: 700; }
+.rf .fotos { display: flex; gap: .35rem; flex-wrap: wrap; margin-top: .4rem; }
+.rf .fotos .ft { position: relative; }
+.rf .fotos img, .rf .thumb { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid var(--borda); background: var(--card2); display: block; }
+.rf .fotos .ft small { position: absolute; left: 2px; bottom: 2px; font-size: .62rem; background: rgba(0,0,0,.6); color: #fff; padding: 0 .25rem; border-radius: 4px; }
+.rf .fotos .ft button { position: absolute; right: -6px; top: -6px; padding: 0 .35rem; border-radius: 999px; font-size: .75rem; line-height: 1.3; }
+.rf .cap { display: grid; grid-template-columns: 64px 1fr; gap: .6rem; padding: .55rem 0; border-top: 1px solid var(--borda); }
+.rf .cap:first-of-type { border-top: 0; }
+.rf .cap .nm { font-weight: 700; display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; }
+.rf .cap .un { display: flex; gap: .25rem; flex-wrap: wrap; margin-top: .2rem; }
+.rf .cap .un code { background: var(--card2); border-radius: 6px; padding: 0 .35rem; font-size: .78rem; }
+.rf .cap .ac { display: flex; gap: .3rem; flex-wrap: wrap; margin-top: .3rem; }
+.rf .cap .ac button { font-size: .8rem; padding: .25rem .6rem; }
+.rf .aviso { padding: .5rem .7rem; border-radius: 8px; font-size: .88rem; margin: .4rem 0; background: var(--marca-suave); }
+.rf .aviso.ok { background: rgba(92,201,138,.16); }
+.rf .resultados { list-style: none; margin: .3rem 0 0; padding: 0; max-height: 260px; overflow-y: auto; border: 1px solid var(--borda); border-radius: 8px; }
+.rf .resultados li button, .modal .resultados li button { width: 100%; text-align: left; border: 0; border-radius: 0; background: transparent; padding: .5rem .7rem; color: var(--txt); }
+.rf .resultados li button:hover, .modal .resultados li button:hover { background: var(--card2); }
+.modal .resultados { list-style: none; margin: .3rem 0 0; padding: 0; max-height: 260px; overflow-y: auto; border: 1px solid var(--borda); border-radius: 8px; }
+.modal .mapa { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: .5rem; }
+.modal .prev { font-size: .8rem; }
+`
+
+const CENARIO: Record<Cenario, string> = { xml: 'Com NF-e (XML)', simbolica: 'Nota simbólica', sem_nota: 'Sem nota' }
+const STATUS_REC: Record<string, [string, string]> = { aberta: ['Em captura', 'pend'], capturada: ['Finalizada', 'i'], conciliada: ['Conciliada', 'ok'], cancelada: ['Cancelada', 'x'] }
+const STATUS_CAP: Record<string, [string, string]> = { capturada: ['Pendente', 'pend'], revisada: ['Revisada', 'i'], etiquetada: ['Etiquetada', 'ok'], conciliada: ['Conciliada', 'ok'], descartada: ['Descartada', 'x'] }
+const ORIGEM: Record<OrigemSugestao, string> = { base: 'Já cadastrada', captura_anterior: 'Captura anterior', planilha: 'Planilha do fornecedor', nenhuma: 'Sem sugestão' }
+const FONTE: Record<FontePreco, string> = { etiqueta: 'Etiqueta', planilha: 'Planilha', site: 'Site', manual: 'Manual' }
+// "U" na tela, "UNICO" no banco: é o valor de tamanho único do catálogo (entra no código da variação, só ASCII).
+const TAMANHOS: [string, string][] = [['PP', 'PP'], ['P', 'P'], ['M', 'M'], ['G', 'G'], ['GG', 'GG'], ['XG', 'XG'], ['U', 'UNICO']]
+
+const lembrar = (chave: string, valor?: string): string | null => {
+  try { if (valor !== undefined) { localStorage.setItem(chave, valor); return valor } return localStorage.getItem(chave) } catch { return null }
+}
+const num = (v: string): number | null => {
+  let t = v.trim().replace(/^R\$\s*/i, '')
+  if (t === '') return null
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.')
+  const n = Number(t)
+  return Number.isFinite(n) ? n : null
+}
+const txt = (n: number | null | undefined) => (n == null ? '' : String(n).replace('.', ','))
+const dh = (v: string | null | undefined) => (v ? new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '—')
+const tipoPorCodigo = (c: string): string | null => (/^\d{13}$/.test(c) ? 'ean_13' : /^\d{8}$/.test(c) ? 'ean_8' : /^\d{12}$/.test(c) ? 'upc_a' : c ? 'code_128' : null)
+const temPapel = (ctx: Contexto, ...p: string[]) => ctx.papeis.some((x) => x === 'superadmin' || p.includes(x))
+const msg = (e: unknown) => (e as Error)?.message ?? String(e)
+
+export default function Recebimento({ ctx }: { ctx: Contexto }) {
+  const [aberto, setAberto] = useEstadoTela<string | null>('recebimento.aberto', null)
+  const nivel = ctx.perm === null ? 'editar' : (ctx.perm['recebimento'] ?? ctx.perm['entrada_compra'])
+  const pode = nivel === 'editar' && temPapel(ctx, 'admin', 'gestor', 'rentabilidade', 'expedicao')
+  return (
+    <div className="rf">
+      <style>{CSS}</style>
+      {aberto
+        ? <Sessao key={aberto} ctx={ctx} id={aberto} pode={pode} onVoltar={() => setAberto(null)} />
+        : <Lista ctx={ctx} pode={pode} onAbrir={setAberto} />}
+    </div>
+  )
+}
+
+/* ───────────── Lista de sessões ───────────── */
+
+function Lista({ ctx, pode, onAbrir }: { ctx: Contexto; pode: boolean; onAbrir: (id: string) => void }) {
+  const [status, setStatus] = useEstadoTela<string>('recebimento.status', 'aberta')
+  const lista = useCarregar(() => apiRecebimento.listar(ctx.empresa, status || null), [ctx.empresa, status])
+  const [novo, setNovo] = useState(false)
+  const [cfg, setCfg] = useState<'escolher' | FornecedorRec | null>(null)
+  return (
+    <>
+      <Titulo ajuda={<>A caixa chegou e a nota ainda não (ou nem vai chegar)? Abra um recebimento, bipe ou fotografe cada peça e imprima a etiqueta na hora. As unidades ficam “em recebimento” (não vendáveis) até a conciliação com a nota, a menos que um admin ou gestor libere a venda antes.</>}>Recebimento físico</Titulo>
+      <div className="barra">
+        {pode && <button onClick={() => setNovo(true)}>+ Novo recebimento</button>}
+        <button className="sec" onClick={() => setCfg('escolher')}>Configurar fornecedor</button>
+        <select className="fim" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Situação">
+          <option value="aberta">Em captura</option><option value="capturada">Finalizados</option><option value="conciliada">Conciliados</option>
+          <option value="cancelada">Cancelados</option><option value="">Todos</option>
+        </select>
+        <button className="sec" onClick={lista.recarregar}>Atualizar</button>
+      </div>
+      {lista.erro && <div className="erro" role="alert">{lista.erro}</div>}
+      {lista.carregando && !lista.dados && <p className="sub">Carregando…</p>}
+      {lista.dados && lista.dados.length === 0 && <Vazio titulo="Nenhum recebimento aqui" texto="Abra um recebimento quando a caixa do fornecedor chegar." />}
+      {lista.dados && lista.dados.length > 0 && (
+        <div className="cards">
+          {lista.dados.map((r: RecebimentoResumo) => (
+            <button key={r.id} type="button" className="card" onClick={() => onAbrir(r.id)}>
+              <span className="l1"><span>#{r.numero} · {r.fornecedor_nome ?? 'Sem fornecedor'}</span><span className={`st ${STATUS_REC[r.status]?.[1] ?? ''}`}>{STATUS_REC[r.status]?.[0] ?? r.status}</span></span>
+              <span className="mudo">{CENARIO[r.cenario]} · {dh(r.criado_em)}{r.qtd_caixas ? ` · ${r.qtd_caixas} caixa(s)` : ''}{r.liberar_venda_antes_conciliar ? ' · venda liberada' : ''}</span>
+              <span className="cont"><span><strong>{r.pecas}</strong> peças</span><span><strong>{r.etiquetadas}</strong> etiquetadas</span><span><strong>{r.pendentes}</strong> pendentes</span></span>
+            </button>))}
+        </div>)}
+      {novo && <ModalNovo ctx={ctx} onFechar={() => setNovo(false)} onAberto={(id) => { setNovo(false); onAbrir(id) }} />}
+      {cfg === 'escolher' && (
+        <Modal titulo="Configurar fornecedor" onFechar={() => setCfg(null)}>
+          <SeletorFornecedor ctx={ctx} valor={null} onEscolher={(f) => f && setCfg(f)} autoFocus />
+        </Modal>)}
+      {cfg && cfg !== 'escolher' && <ModalFornecedor ctx={ctx} parceiro={cfg.id} nome={cfg.nome} onFechar={() => setCfg(null)} onSalvo={() => { setCfg(null); lista.recarregar() }} />}
+    </>
+  )
+}
+
+function SeletorFornecedor({ ctx, valor, onEscolher, autoFocus }: { ctx: Contexto; valor: FornecedorRec | null; onEscolher: (f: FornecedorRec | null) => void; autoFocus?: boolean }) {
+  const [busca, setBusca] = useState('')
+  const [atraso, setAtraso] = useState('')
+  useEffect(() => { const t = setTimeout(() => setAtraso(busca), 250); return () => clearTimeout(t) }, [busca])
+  const r = useCarregar(() => apiRecebimento.fornecedores(ctx.empresa, atraso), [ctx.empresa, atraso])
+  if (valor) {
+    return <div className="linha"><strong style={{ flex: 1 }}>{valor.nome}</strong><button type="button" className="sec" onClick={() => onEscolher(null)}>Trocar</button></div>
+  }
+  return (
+    <div>
+      <input type="search" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar fornecedor pelo nome…" autoFocus={autoFocus} aria-label="Buscar fornecedor" style={{ width: '100%' }} />
+      {r.erro && <div className="erro">{r.erro}</div>}
+      <ul className="resultados">
+        {(r.dados ?? []).map((f) => (
+          <li key={f.id}><button type="button" onClick={() => onEscolher(f)}>
+            <strong>{f.nome}</strong>{f.tem_cfg ? <span className="mudo"> · {f.cenario_padrao ? CENARIO[f.cenario_padrao] : ''}{f.marca_padrao ? ` · marca ${f.marca_padrao}` : ''}</span> : <span className="mudo"> · sem configuração</span>}
+          </button></li>))}
+        {r.dados && r.dados.length === 0 && <li className="mudo" style={{ padding: '.5rem .7rem' }}>Nenhum fornecedor encontrado. Cadastre em Parceiros com o papel Fornecedor.</li>}
+      </ul>
+    </div>
+  )
+}
+
+function ModalNovo({ ctx, onFechar, onAberto }: { ctx: Contexto; onFechar: () => void; onAberto: (id: string) => void }) {
+  const locais = useCarregar(() => api.locais(ctx.empresa), [ctx.empresa])
+  const [forn, setForn] = useState<FornecedorRec | null>(null)
+  const [cenario, setCenario] = useState<Cenario>('simbolica')
+  const [local, setLocal] = useState('')
+  const [caixas, setCaixas] = useState('')
+  const [obs, setObs] = useState('')
+  const [liberar, setLiberar] = useState(false)
+  const [erro, setErro] = useState<string | null>(null)
+  const [enviando, setEnviando] = useState(false)
+  const gestor = temPapel(ctx, 'admin', 'gestor')
+  const ativos = (locais.dados ?? []).filter((l: Local) => l.ativo)
+  const localId = local || (ativos.find((l) => l.vendavel) ?? ativos[0])?.id || ''
+  const escolher = (f: FornecedorRec | null) => { setForn(f); if (f?.cenario_padrao) setCenario(f.cenario_padrao) }
+  async function abrir() {
+    setErro(null); setEnviando(true)
+    try {
+      const r = await apiRecebimento.abrir(ctx.empresa, {
+        fornecedor_parceiro_id: forn?.id ?? null, cenario, local_id: localId || null,
+        qtd_caixas: caixas.trim() ? Number(caixas) : null, observacao: obs.trim() || null, ...(gestor ? { liberar_venda_antes_conciliar: liberar } : {}),
+      })
+      onAberto(r.id)
+    } catch (e) { setErro(msg(e)) } finally { setEnviando(false) }
+  }
+  return (
+    <Modal titulo="Novo recebimento" onFechar={onFechar}>
+      <div className="form">
+        <Campo rotulo="Fornecedor"><SeletorFornecedor ctx={ctx} valor={forn} onEscolher={escolher} autoFocus /></Campo>
+        <Campo rotulo="Cenário da nota" dica={forn?.cenario_padrao ? 'Veio da configuração do fornecedor.' : 'Com NF-e: a conciliação com o XML fecha o custo depois.'}>
+          <select value={cenario} onChange={(e) => setCenario(e.target.value as Cenario)}>{Object.entries(CENARIO).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        </Campo>
+        <Campo rotulo="Local do estoque">
+          <select value={localId} onChange={(e) => setLocal(e.target.value)}>{ativos.map((l) => <option key={l.id} value={l.id}>{l.nome}{l.vendavel ? '' : ' (não vendável)'}</option>)}</select>
+        </Campo>
+        <Campo rotulo="Número de caixas"><input type="number" min={0} inputMode="numeric" value={caixas} onChange={(e) => setCaixas(e.target.value)} /></Campo>
+        <Campo rotulo="Observação"><input value={obs} onChange={(e) => setObs(e.target.value)} placeholder="Opcional" /></Campo>
+        {gestor && (
+          <label className="chk"><input type="checkbox" checked={liberar} onChange={(e) => setLiberar(e.target.checked)} />
+            Liberar venda antes da conciliação (as unidades já nascem disponíveis)</label>)}
+        {erro && <div className="erro" role="alert">{erro}</div>}
+        <div className="acoes">
+          <button type="button" className="sec" onClick={onFechar}>Cancelar</button>
+          <button type="button" disabled={enviando || !localId} onClick={() => void abrir()}>{enviando ? 'Abrindo…' : 'Abrir recebimento'}</button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+/* ───────────── Sessão ───────────── */
+
+interface Form {
+  id: string | null; codigo: string; tipo_codigo: string | null; fotos: Foto[]; referencia: string; nome: string; marca: string
+  grupo_id: string; tipo_grade_id: string | null; tamanho: string; cor: string; atributos: Record<string, string>; condicao: 'nova' | 'usada'; qtd: string
+  preco_original: string; preco_original_fonte: FontePreco | ''; preco_original_url: string; custo: string; custo_provisorio: boolean; preco_venda: string
+  exibir: boolean; origem: OrigemSugestao | null; peca_id: string | null; variacao_id: string | null
+}
+const vazio = (cfg: CfgFornecedor | null): Form => ({
+  id: null, codigo: '', tipo_codigo: null, fotos: [], referencia: '', nome: '', marca: cfg?.marca_padrao ?? '', grupo_id: '', tipo_grade_id: null,
+  tamanho: '', cor: '', atributos: {}, condicao: 'nova', qtd: '1', preco_original: '', preco_original_fonte: '', preco_original_url: '',
+  custo: '', custo_provisorio: true, preco_venda: '', exibir: cfg?.exibir_preco_original ?? true, origem: null, peca_id: null, variacao_id: null,
+})
+const daCaptura = (c: Captura): Form => ({
+  id: c.id, codigo: c.codigo_barras ?? '', tipo_codigo: c.tipo_codigo, fotos: c.fotos ?? [], referencia: c.referencia_fabricante ?? '', nome: c.nome ?? '',
+  marca: c.marca ?? '', grupo_id: c.grupo_id ?? '', tipo_grade_id: c.tipo_grade_id, tamanho: c.tamanho ?? '', cor: c.cor ?? '', atributos: c.atributos ?? {},
+  condicao: c.condicao ?? 'nova', qtd: String(c.qtd ?? 1), preco_original: txt(c.preco_original), preco_original_fonte: c.preco_original_fonte ?? '',
+  preco_original_url: c.preco_original_url ?? '', custo: txt(c.custo_unit), custo_provisorio: c.custo_provisorio, preco_venda: txt(c.preco_venda),
+  exibir: c.exibir_preco_original, origem: c.origem_sugestao, peca_id: c.peca_id, variacao_id: c.variacao_id,
+})
+const paraDados = (f: Form): DadosCaptura => ({
+  codigo_barras: f.codigo.trim() || null, tipo_codigo: f.tipo_codigo ?? tipoPorCodigo(f.codigo.trim()), fotos: f.fotos,
+  referencia_fabricante: f.referencia.trim() || null, nome: f.nome.trim() || null, marca: f.marca.trim() || null, grupo_id: f.grupo_id || null,
+  tipo_grade_id: f.tipo_grade_id, tamanho: f.tamanho.trim() || null, cor: f.cor.trim() || null, atributos: f.atributos, condicao: f.condicao,
+  qtd: Math.max(1, Math.min(200, Number(f.qtd) || 1)), preco_original: num(f.preco_original), preco_original_fonte: f.preco_original_fonte || (num(f.preco_original) ? 'manual' : null),
+  preco_original_url: f.preco_original_url.trim() || null, custo_unit: num(f.custo), custo_provisorio: f.custo_provisorio, preco_venda: num(f.preco_venda),
+  exibir_preco_original: f.exibir, origem_sugestao: f.origem, peca_id: f.peca_id, variacao_id: f.variacao_id,
+})
+const faltando = (f: Form) => [!f.nome.trim() && 'nome', !f.grupo_id && 'grupo', !f.tamanho.trim() && 'tamanho', num(f.custo) == null && 'custo', !num(f.preco_venda) && 'preço de venda'].filter(Boolean) as string[]
+
+function Sessao({ ctx, id, pode, onVoltar }: { ctx: Contexto; id: string; pode: boolean; onVoltar: () => void }) {
+  const r = useCarregar(() => apiRecebimento.obter(ctx.empresa, id), [ctx.empresa, id])
+  const imps = useCarregar(() => apiImpressao.impressoras(ctx.empresa), [ctx.empresa])
+  const [imp, setImpEstado] = useState<string>(() => lembrar(`rec_impressora_${ctx.empresa}`) ?? lembrar(`etq_impressora_${ctx.empresa}`) ?? '')
+  const ativas = (imps.dados ?? []).filter((i) => i.ativa)
+  const impressora = ativas.find((i) => i.id === imp)?.id ?? ativas[0]?.id ?? ''
+  const setImp = (v: string) => { setImpEstado(v); lembrar(`rec_impressora_${ctx.empresa}`, v) }
+  const [editar, setEditar] = useState<Captura | null>(null)
+  const [cfgAberta, setCfgAberta] = useState(false)
+  const [erro, setErro] = useState<string | null>(null)
+  const [info, setInfo] = useState<string | null>(null)
+  const [ocupado, setOcupado] = useState(false)
+  const d = r.dados
+
+  if (r.erro && !d) return <><button className="link" onClick={onVoltar}>← Recebimentos</button><div className="erro" role="alert">{r.erro}</div></>
+  if (!d) return <p className="sub">Carregando…</p>
+
+  const ativasCap = d.capturas.filter((c) => c.status !== 'descartada')
+  const pecas = ativasCap.reduce((s, c) => s + c.qtd, 0)
+  const etiquetadas = ativasCap.filter((c) => c.status === 'etiquetada' || c.status === 'conciliada').reduce((s, c) => s + c.qtd, 0)
+  const pendentes = ativasCap.filter((c) => c.status === 'capturada' || c.status === 'revisada').length
+  const emRecebimento = d.capturas.some((c) => c.unidades.some((u) => u.estado === 'em_recebimento'))
+  const capturando = d.status === 'aberta' && pode
+  const podeCfg = temPapel(ctx, 'admin', 'gestor', 'rentabilidade')
+
+  async function acao(fn: () => Promise<unknown>, ok?: string, pergunta?: string) {
+    if (pergunta && !window.confirm(pergunta)) return
+    setErro(null); setInfo(null); setOcupado(true)
+    try { await fn(); if (ok) setInfo(ok); r.recarregar() } catch (e) { setErro(msg(e)) } finally { setOcupado(false) }
+  }
+
+  return (
+    <>
+      <button className="link" onClick={onVoltar}>← Recebimentos</button>
+      <Titulo ajuda={<>Bipe ou fotografe cada peça. “Salvar e imprimir” grava, cria as unidades e manda a etiqueta para a fila da impressora escolhida.</>}>
+        Recebimento #{d.numero} · {d.fornecedor_nome ?? 'Sem fornecedor'}
+      </Titulo>
+      <div className="cx">
+        <div className="linha" style={{ justifyContent: 'space-between' }}>
+          <span className="mudo">{CENARIO[d.cenario]} · {d.local_nome ?? '—'} · aberto em {dh(d.criado_em)}{d.qtd_caixas ? ` · ${d.qtd_caixas} caixa(s)` : ''}</span>
+          <span className={`st ${STATUS_REC[d.status]?.[1] ?? ''}`}>{STATUS_REC[d.status]?.[0] ?? d.status}</span>
+        </div>
+        <div className="cont" style={{ margin: '.5rem 0' }}>
+          <span><strong>{pecas}</strong> peças</span><span><strong>{etiquetadas}</strong> etiquetadas</span><span><strong>{pendentes}</strong> pendentes</span>
+          {d.liberar_venda_antes_conciliar && <span>venda liberada</span>}
+        </div>
+        <div className="barra" style={{ margin: 0 }}>
+          <select value={impressora} onChange={(e) => setImp(e.target.value)} aria-label="Impressora" title="Impressora das etiquetas (fica lembrada neste aparelho)">
+            {ativas.length === 0 && <option value="">Sem impressora ativa</option>}
+            {ativas.map((i) => <option key={i.id} value={i.id}>🖨 {i.nome}{i.setor ? ` · ${i.setor}` : ''}</option>)}
+          </select>
+          {d.fornecedor_parceiro_id && <button className="sec" onClick={() => setCfgAberta(true)}>Fornecedor</button>}
+          {pode && d.status === 'aberta' && <button disabled={ocupado} onClick={() => void acao(() => apiRecebimento.finalizar(ctx.empresa, id), 'Recebimento finalizado.', 'Finalizar a captura deste recebimento?')}>Finalizar</button>}
+          {pode && d.status === 'capturada' && <button className="sec" disabled={ocupado} onClick={() => void acao(() => apiRecebimento.reabrir(ctx.empresa, id), 'Recebimento reaberto.')}>Reabrir</button>}
+          {d.pode_liberar && d.status !== 'cancelada' && emRecebimento && (
+            <button className="sec" disabled={ocupado} onClick={() => void acao(async () => { const x = await apiRecebimento.liberarVenda(ctx.empresa, id); setInfo(`${x.unidades_liberadas} unidade(s) liberada(s) para venda.`) }, undefined,
+              'Liberar para venda as unidades deste recebimento antes da conciliação com a nota? O custo pode mudar depois.')}>Liberar venda</button>)}
+          {pode && d.status === 'aberta' && etiquetadas === 0 && (
+            <button className="sec" disabled={ocupado} onClick={() => void acao(async () => { await apiRecebimento.cancelar(ctx.empresa, id); onVoltar() }, undefined, 'Cancelar este recebimento?')}>Cancelar</button>)}
+        </div>
+        {erro && <div className="erro" role="alert">{erro}</div>}
+        {info && <div className="aviso ok" role="status">{info}</div>}
+        {d.status === 'capturada' && <div className="aviso">Recebimento finalizado. Para capturar mais peças, use “Reabrir”.</div>}
+      </div>
+      {capturando && (
+        <FormCaptura key={editar?.id ?? 'nova'} ctx={ctx} rec={d} impressora={impressora} editando={editar}
+          ultima={d.capturas.find((c) => c.status !== 'descartada' && c.id !== editar?.id) ?? null}
+          onSalvo={() => { setEditar(null); r.recarregar() }} onCancelarEdicao={() => setEditar(null)} />)}
+      <ListaCapturas ctx={ctx} rec={d} pode={pode} onEditar={(c) => { setEditar(c); window.scrollTo({ top: 0, behavior: 'smooth' }) }} onMudou={r.recarregar} />
+      {cfgAberta && d.fornecedor_parceiro_id && (
+        <ModalFornecedor ctx={ctx} parceiro={d.fornecedor_parceiro_id} nome={d.fornecedor_nome ?? ''} somenteLeitura={!podeCfg}
+          onFechar={() => setCfgAberta(false)} onSalvo={() => { setCfgAberta(false); r.recarregar() }} />)}
+    </>
+  )
+}
+
+/* ───────────── Captura ───────────── */
+
+function FormCaptura({ ctx, rec, impressora, editando, ultima, onSalvo, onCancelarEdicao }: {
+  ctx: Contexto; rec: Rec; impressora: string; editando: Captura | null; ultima: Captura | null; onSalvo: () => void; onCancelarEdicao: () => void
+}) {
+  const cfg = rec.fornecedor_cfg
+  const grupos = useCarregar(() => apiGrupos.grupos(ctx.empresa), [ctx.empresa])
+  const analiticos = useMemo(() => (grupos.dados ?? []).filter((g) => g.analitico && g.ativo).sort((a, b) => a.caminho_nome.localeCompare(b.caminho_nome, 'pt-BR')), [grupos.dados])
+  const opcoesGrupo = useMemo<OpcaoCombo[]>(() => analiticos.map((g) => ({ valor: g.id, rotulo: g.caminho_nome })), [analiticos])
+  const [f, setF] = useState<Form>(() => (editando ? daCaptura(editando) : vazio(cfg)))
+  const [sug, setSug] = useState<Sugestao | null>(null)
+  const [preco, setPreco] = useState<PrecoSugerido | null>(null)
+  const [buscando, setBuscando] = useState(false)
+  const [salvando, setSalvando] = useState(false)
+  const [enviandoFoto, setEnviandoFoto] = useState(false)
+  const [erro, setErro] = useState<string | null>(null)
+  const [aviso, setAviso] = useState<string | null>(null)
+  const [imprimir, setImprimir] = useState<string[] | null>(null)
+  const [urls, setUrls] = useState<Record<string, string>>({})
+  const codigoRef = useRef<HTMLInputElement>(null)
+  const raiz = useRef<HTMLDivElement>(null)
+  const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }))
+  const focarCodigo = useCallback(() => { setTimeout(() => { codigoRef.current?.focus(); codigoRef.current?.select() }, 0) }, [])
+
+  useEffect(() => { if (!editando) focarCodigo() }, [editando, focarCodigo])
+  // Coletor funciona como teclado: se ninguém está num campo de texto, qualquer tecla digitada vai para o campo de código.
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      const a = document.activeElement as HTMLElement | null
+      if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return
+      if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable)) return
+      if (document.querySelector('.overlay')) return
+      if (!raiz.current || raiz.current.closest('[hidden]')) return
+      codigoRef.current?.focus()
+    }
+    window.addEventListener('keydown', h, true)
+    return () => window.removeEventListener('keydown', h, true)
+  }, [])
+  useEffect(() => {
+    const paths = f.fotos.map((x) => x.path).filter((p) => !urls[p])
+    if (paths.length) void urlsAssinadas(paths).then((u) => setUrls((a) => ({ ...a, ...u })))
+  }, [f.fotos, urls])
+
+  const grupoDe = (gid: string) => analiticos.find((g) => g.id === gid)
+  const escolherGrupo = (gid: string) => setF((x) => ({ ...x, grupo_id: gid, tipo_grade_id: grupoDe(gid)?.tipo_grade_padrao_id ?? x.tipo_grade_id }))
+
+  function aplicarSugestao(s: Sugestao, base: Form): Form {
+    const g = s.grupo_id ? grupoDe(s.grupo_id) : undefined
+    return {
+      ...base,
+      nome: s.nome ?? base.nome, marca: s.marca ?? base.marca, grupo_id: s.grupo_id ?? base.grupo_id,
+      tipo_grade_id: s.tipo_grade_id ?? g?.tipo_grade_padrao_id ?? base.tipo_grade_id, tamanho: s.tamanho ?? base.tamanho, cor: s.cor ?? base.cor,
+      atributos: { ...base.atributos, ...(s.atributos ?? {}) }, condicao: s.condicao ?? base.condicao, referencia: s.referencia_fabricante ?? base.referencia,
+      preco_original: s.preco_original != null ? txt(s.preco_original) : base.preco_original,
+      preco_original_fonte: s.preco_original_fonte ?? base.preco_original_fonte, preco_original_url: s.preco_original_url ?? base.preco_original_url,
+      preco_venda: s.preco_venda != null ? txt(s.preco_venda) : base.preco_venda, custo: s.custo_unit != null ? txt(s.custo_unit) : base.custo,
+      exibir: s.exibir_preco_original ?? base.exibir, origem: s.origem, peca_id: s.peca_id ?? null, variacao_id: s.variacao_id ?? null,
+    }
+  }
+
+  async function buscar(codigo: string | null, referencia: string | null, formato: string | null = null) {
+    setErro(null); setAviso(null); setPreco(null); setBuscando(true)
+    try {
+      const s = await apiRecebimento.sugerir(ctx.empresa, rec.id, codigo, referencia)
+      setSug(s)
+      setF((x) => {
+        // código novo sobre uma peça ainda não salva: começa um formulário limpo (mantém só as fotos já tiradas sem código)
+        const base = codigo && x.codigo.trim() !== codigo && x.id === null && x.nome.trim() ? { ...vazio(cfg), fotos: x.fotos.filter((p) => p.tipo === 'etiqueta').slice(-1) } : x
+        return aplicarSugestao(s, { ...base, codigo: codigo ?? base.codigo, tipo_codigo: codigo ? (formato ?? (base.codigo.trim() === codigo ? base.tipo_codigo : null) ?? tipoPorCodigo(codigo)) : base.tipo_codigo })
+      })
+      bipeOk()
+      if (!s.encontrado) setAviso(codigo ? 'Código novo: preencha os dados da peça (o código fica aprendido quando a etiqueta for gerada).' : 'Referência não encontrada na planilha do fornecedor.')
+    } catch (e) { bipeErro(); setErro(msg(e)) } finally { setBuscando(false); focarCodigo() }
+  }
+
+  async function classificar() {
+    if (!f.nome.trim() || f.grupo_id) return
+    try {
+      const c = await apiRecebimento.classificar(ctx.empresa, f.nome.trim())
+      setF((x) => (x.grupo_id ? x : {
+        ...x, grupo_id: c.grupo_id ?? '', tipo_grade_id: (c.grupo_id && grupoDe(c.grupo_id)?.tipo_grade_padrao_id) || x.tipo_grade_id,
+        marca: x.marca || c.marca || '', cor: x.cor || c.cor || '', atributos: { ...(c.caracteristicas ?? {}), ...x.atributos },
+      }))
+    } catch { /* sugestão é ajuda: sem ela a pessoa escolhe o grupo */ }
+  }
+
+  async function sugerirPreco() {
+    setErro(null)
+    try {
+      const p = await apiRecebimento.precoSugerido(ctx.empresa, rec.id, num(f.custo), num(f.preco_original), f.grupo_id || null)
+      setPreco(p)
+      if (p.sugerido != null) set('preco_venda', txt(p.sugerido))
+      else setAviso('Sem sugestão: informe o custo (para a margem) ou o preço original com o desconto configurado no fornecedor.')
+    } catch (e) { setErro(msg(e)) }
+  }
+
+  async function foto(arquivo: File | undefined, tipo: Foto['tipo']) {
+    if (!arquivo) return
+    setErro(null); setAviso(null); setEnviandoFoto(true)
+    try {
+      const leitura = tipo === 'etiqueta' ? lerCodigoDaFoto(arquivo).catch(() => null) : Promise.resolve(null)
+      const [path, lido] = await Promise.all([enviarFotoRecebimento(ctx.empresa, rec.id, arquivo), leitura])
+      setF((x) => ({ ...x, fotos: [...x.fotos, { path, tipo }] }))
+      if (tipo === 'etiqueta') {
+        if (lido) await buscar(lido.codigo, null, lido.formato)
+        else { bipeErro(); setAviso('Não encontrei código de barras na foto. A foto ficou guardada; digite o código ou tente outra foto mais de perto.') }
+      }
+    } catch (e) { setErro(msg(e)) } finally { setEnviandoFoto(false); focarCodigo() }
+  }
+
+  function repetirUltima() {
+    if (!ultima) return
+    const base = daCaptura(ultima)
+    setF((x) => ({ ...base, id: x.id, codigo: x.codigo, tipo_codigo: x.tipo_codigo, fotos: x.fotos, qtd: x.qtd || '1', origem: 'captura_anterior', peca_id: null, variacao_id: null }))
+    setAviso(`Copiei os dados da captura #${ultima.seq}. Confira o tamanho antes de salvar.`)
+  }
+
+  function limpar() { setF(vazio(cfg)); setSug(null); setPreco(null); setErro(null); setAviso(null); if (editando) onCancelarEdicao(); focarCodigo() }
+
+  async function salvar(imprimirAgora: boolean) {
+    setErro(null); setAviso(null)
+    if (imprimirAgora) { const fl = faltando(f); if (fl.length) { setErro(`Para gerar a etiqueta, preencha: ${fl.join(', ')}.`); return } }
+    else if (!f.codigo.trim() && !f.nome.trim() && f.fotos.length === 0) { setErro('Nada para salvar: leia o código, tire uma foto ou digite o nome.'); return }
+    setSalvando(true)
+    try {
+      const c = await apiRecebimento.salvarCaptura(ctx.empresa, rec.id, f.id, paraDados(f))
+      setF((x) => ({ ...x, id: c.id }))
+      if (!imprimirAgora) { setF(vazio(cfg)); setSug(null); setPreco(null); setAviso(`Captura #${c.seq} salva como pendente.`); onSalvo(); focarCodigo(); return }
+      const et = await apiRecebimento.etiquetar(ctx.empresa, c.id)
+      const ids = et.unidade_ids?.length ? et.unidade_ids : et.unidades.map((u) => u.id)
+      const curtos = et.unidades.map((u) => u.numero_curto).filter((n) => n != null).join(', ')
+      let fila = ''
+      if (impressora && ids.length) {
+        const res = await apiImpressao.solicitar(ctx.empresa, ids, impressora, 1, null, false, null)
+        if (res.ok) fila = ` ${res.enfileiradas} etiqueta(s) na fila.`
+        else setImprimir(ids)
+      } else if (ids.length) setImprimir(ids)
+      setF(vazio(cfg)); setSug(null); setPreco(null)
+      setAviso(`Captura #${c.seq} etiquetada (${ids.length} unidade(s)${curtos ? `, nº ${curtos}` : ''}).${fila}`)
+      onSalvo()
+    } catch (e) { bipeErro(); setErro(msg(e)) } finally { setSalvando(false); focarCodigo() }
+  }
+
+  const original = num(f.preco_original), venda = num(f.preco_venda)
+  const economia = original && venda && original > venda ? { r: original - venda, p: Math.round((1 - venda / original) * 100) } : null
+  const site = sug?.site_url ?? cfg?.site_url ?? null
+  const termo = (sug?.busca_por ?? cfg?.busca_por) === 'referencia' ? f.referencia : f.nome
+  const link = linkFabricante(site, cfg?.plataforma, termo)
+  const tamanhoLivre = f.tamanho && !TAMANHOS.some(([, v]) => v === f.tamanho) ? f.tamanho : ''
+
+  return (
+    <div className="cx" ref={raiz} onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void salvar(true) } }}>
+      <h2>{editando ? `Editando captura #${editando.seq}` : 'Nova captura'}
+        {f.origem && <span className={`origem ${f.origem}`}>{ORIGEM[f.origem]}</span>}
+        {buscando && <span className="mudo">buscando…</span>}</h2>
+      <div className="codigo">
+        <input ref={codigoRef} value={f.codigo} inputMode="text" autoComplete="off" autoCapitalize="off" spellCheck={false}
+          placeholder="Bipe ou digite o código de barras e Enter" aria-label="Código de barras"
+          onChange={(e) => setF((x) => ({ ...x, codigo: e.target.value, tipo_codigo: null }))}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); const c = f.codigo.trim(); if (c) void buscar(c, null) } }} />
+        <button type="button" className="sec" disabled={!f.codigo.trim() || buscando} onClick={() => void buscar(f.codigo.trim(), null)}>Buscar</button>
+      </div>
+      <div className="cam">
+        <label className="botao-cam">📷 Ler pela câmera
+          <input type="file" accept="image/*" capture="environment" disabled={enviandoFoto} onChange={(e) => { void foto(e.target.files?.[0], 'etiqueta'); e.target.value = '' }} /></label>
+        <label className="botao-cam">👕 Foto da peça
+          <input type="file" accept="image/*" capture="environment" disabled={enviandoFoto} onChange={(e) => { void foto(e.target.files?.[0], 'peca'); e.target.value = '' }} /></label>
+        {enviandoFoto && <span className="mudo">enviando foto…</span>}
+      </div>
+      {f.fotos.length > 0 && (
+        <div className="fotos">{f.fotos.map((p) => (
+          <span key={p.path} className="ft">
+            {urls[p.path] ? <a href={urls[p.path]} target="_blank" rel="noreferrer"><img src={urls[p.path]} alt={p.tipo === 'etiqueta' ? 'Foto da etiqueta' : 'Foto da peça'} /></a> : <span className="thumb" />}
+            <small>{p.tipo === 'etiqueta' ? 'etiqueta' : 'peça'}</small>
+            <button type="button" className="sec" aria-label="Tirar foto da captura" onClick={() => set('fotos', f.fotos.filter((x) => x.path !== p.path))}>×</button>
+          </span>))}</div>)}
+      {aviso && <div className="aviso" role="status">{aviso}</div>}
+
+      <div className="g">
+        <label className="campo s2"><span>Nome do modelo</span><input value={f.nome} onChange={(e) => set('nome', e.target.value)} onBlur={() => void classificar()} placeholder="Ex.: Camisa Tarsila linho" /></label>
+        <Campo rotulo="Referência do fabricante">
+          <div className="linha"><input value={f.referencia} onChange={(e) => set('referencia', e.target.value)} />
+            <button type="button" className="sec" disabled={!f.referencia.trim() || buscando} onClick={() => void buscar(null, f.referencia.trim())} title="Buscar pela referência na planilha do fornecedor">Buscar pela referência</button></div>
+        </Campo>
+        <div className="campo s2"><span>Grupo de produto</span>
+          <ComboBusca opcoes={opcoesGrupo} valor={f.grupo_id} placeholder="Digite para buscar o grupo…" ariaLabel="Grupo de produto" onEscolher={escolherGrupo} /></div>
+        <div className="campo"><span>Marca</span><MarcaInput empresa={ctx.empresa} valor={f.marca} onMudar={(t) => set('marca', t)} ariaLabel="Marca" /></div>
+        <Campo rotulo="Cor"><input value={f.cor} onChange={(e) => set('cor', e.target.value)} /></Campo>
+        <div className="campo s4"><span>Tamanho</span>
+          <div className="tams">
+            {TAMANHOS.map(([rot, v]) => <button key={v} type="button" className={f.tamanho === v ? 'sel' : 'sec'} onClick={() => set('tamanho', v)}>{rot}</button>)}
+            <input value={tamanhoLivre} onChange={(e) => set('tamanho', e.target.value.toUpperCase().replace(/\s+/g, ''))} placeholder="Outro" aria-label="Outro tamanho" maxLength={8} />
+          </div></div>
+        <Campo rotulo="Condição"><select value={f.condicao} onChange={(e) => set('condicao', e.target.value as Form['condicao'])}><option value="nova">Nova</option><option value="usada">Usada</option></select></Campo>
+        <div className="campo"><span>Quantidade</span>
+          <div className="linha"><input type="number" min={1} max={200} inputMode="numeric" value={f.qtd} onChange={(e) => set('qtd', e.target.value)} />
+            {ultima && !editando && <button type="button" className="sec" onClick={repetirUltima} title={`Copia os dados da captura #${ultima.seq}`}>Repetir última × {Math.max(1, Number(f.qtd) || 1)}</button>}</div></div>
+        <div className="campo"><span>Preço original (de fábrica)</span>
+          <div className="linha"><input inputMode="decimal" value={f.preco_original} onChange={(e) => setF((x) => ({ ...x, preco_original: e.target.value, preco_original_fonte: x.preco_original_fonte || 'manual' }))} placeholder="0,00" />
+            <select value={f.preco_original_fonte} onChange={(e) => set('preco_original_fonte', e.target.value as FontePreco | '')} aria-label="Fonte do preço original">
+              <option value="">Fonte…</option>{Object.entries(FONTE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
+          {link && <small><a href={link} target="_blank" rel="noreferrer" onClick={() => setF((x) => ({ ...x, preco_original_fonte: 'site', preco_original_url: x.preco_original_url || link }))}>Ver no site do fabricante ↗</a></small>}
+        </div>
+        <div className="campo"><span>Custo unitário</span>
+          <input inputMode="decimal" value={f.custo} onChange={(e) => set('custo', e.target.value)} placeholder="0,00" />
+          <label className="chk"><input type="checkbox" checked={f.custo_provisorio} onChange={(e) => set('custo_provisorio', e.target.checked)} /> provisório (fecha com a nota)</label></div>
+        <div className="campo"><span>Preço de venda</span>
+          <div className="linha"><input inputMode="decimal" value={f.preco_venda} onChange={(e) => set('preco_venda', e.target.value)} placeholder="0,00" />
+            <button type="button" className="sec" onClick={() => void sugerirPreco()}>Sugerir</button></div>
+          {preco && (
+            <div className="sug">
+              {preco.pela_margem != null && <button type="button" className={preco.regra === 'margem' ? '' : 'sec'} onClick={() => set('preco_venda', txt(preco.pela_margem))}>Margem{preco.margem_pct != null ? ` ${preco.margem_pct}%` : ''}: {brl(preco.pela_margem)}</button>}
+              {preco.pelo_original != null && <button type="button" className={preco.regra === 'desconto_original' ? '' : 'sec'} onClick={() => set('preco_venda', txt(preco.pelo_original))}>Original −{preco.pct_desconto_original}%: {brl(preco.pelo_original)}</button>}
+            </div>)}
+        </div>
+        <div className="campo"><span>Etiqueta</span>
+          <label className="chk"><input type="checkbox" checked={f.exibir} onChange={(e) => set('exibir', e.target.checked)} /> Mostrar “de/por”</label>
+          {economia && <span className="eco">Economia de {brl(economia.r)} ({economia.p}%)</span>}</div>
+      </div>
+      {erro && <div className="erro" role="alert">{erro}</div>}
+      <div className="acoes-cap">
+        <button type="button" className="prim" disabled={salvando} onClick={() => void salvar(true)}>{salvando ? 'Salvando…' : 'Salvar e imprimir'}</button>
+        <button type="button" className="sec" disabled={salvando} onClick={() => void salvar(false)}>Salvar pendente</button>
+        <button type="button" className="sec" disabled={salvando} onClick={limpar}>{editando ? 'Cancelar edição' : 'Limpar'}</button>
+      </div>
+      {imprimir && <ModalImprimir ctx={ctx} unidades={imprimir} onFechar={() => { setImprimir(null); focarCodigo() }} onConcluido={() => { setImprimir(null); onSalvo(); focarCodigo() }} />}
+    </div>
+  )
+}
+
+/* ───────────── Capturas da sessão ───────────── */
+
+function ListaCapturas({ ctx, rec, pode, onEditar, onMudou }: { ctx: Contexto; rec: Rec; pode: boolean; onEditar: (c: Captura) => void; onMudou: () => void }) {
+  const [urls, setUrls] = useState<Record<string, string>>({})
+  const [imprimir, setImprimir] = useState<string[] | null>(null)
+  const [estornar, setEstornar] = useState<Captura | null>(null)
+  const [erro, setErro] = useState<string | null>(null)
+  const [verDescartadas, setVerDescartadas] = useState(false)
+  const gestor = temPapel(ctx, 'admin', 'gestor')
+  const editavel = rec.status === 'aberta' || rec.status === 'capturada'
+  const lista = rec.capturas.filter((c) => verDescartadas || c.status !== 'descartada')
+  const capa = (c: Captura) => (c.fotos.find((x) => x.tipo === 'peca') ?? c.fotos[0])?.path
+  useEffect(() => {
+    const paths = rec.capturas.map(capa).filter((p): p is string => !!p)
+    if (paths.length) void urlsAssinadas(paths).then(setUrls)
+  }, [rec.capturas])
+  async function descartar(c: Captura) {
+    if (!window.confirm(`Descartar a captura #${c.seq}${c.nome ? ` (${c.nome})` : ''}?`)) return
+    setErro(null)
+    try { await apiRecebimento.descartar(ctx.empresa, c.id); onMudou() } catch (e) { setErro(msg(e)) }
+  }
+  const descartadas = rec.capturas.length - rec.capturas.filter((c) => c.status !== 'descartada').length
+  return (
+    <div className="cx">
+      <h2>Capturas <span className="mudo">({lista.length})</span>
+        {descartadas > 0 && <label className="chk" style={{ marginLeft: 'auto' }}><input type="checkbox" checked={verDescartadas} onChange={(e) => setVerDescartadas(e.target.checked)} /> ver {descartadas} descartada(s)</label>}</h2>
+      {erro && <div className="erro" role="alert">{erro}</div>}
+      {lista.length === 0 && <p className="sub">Nenhuma peça capturada ainda.</p>}
+      {lista.map((c) => {
+        const p = capa(c)
+        const [rot, cls] = STATUS_CAP[c.status] ?? [c.status, '']
+        const pendente = c.status === 'capturada' || c.status === 'revisada'
+        return (
+          <div key={c.id} className="cap">
+            {p && urls[p] ? <a href={urls[p]} target="_blank" rel="noreferrer"><img className="thumb" src={urls[p]} alt="" /></a> : <span className="thumb" />}
+            <div>
+              <div className="nm">#{c.seq} {c.nome ?? <span className="mudo">sem nome</span>} <span className={`st ${cls}`}>{rot}</span></div>
+              <div className="mudo">
+                {[c.tamanho === 'UNICO' ? 'U' : c.tamanho, `${c.qtd} un.`, c.grupo_nome, c.marca, c.cor, c.codigo_barras].filter(Boolean).join(' · ')}
+              </div>
+              <div className="mudo">
+                {c.preco_venda != null ? <>Venda <strong>{brl(c.preco_venda)}</strong></> : 'Sem preço'}
+                {c.preco_original != null && <> · de {brl(c.preco_original)}{c.exibir_preco_original ? '' : ' (oculto)'}</>}
+                {c.custo_unit != null && <> · custo {brl(c.custo_unit)}{c.custo_provisorio ? ' provisório' : ''}</>}
+                {c.peca_codigo && <> · <code>{c.peca_codigo}</code></>}
+              </div>
+              {c.unidades.length > 0 && <div className="un">{c.unidades.map((u) => <code key={u.id} title={`${u.codigo} · ${u.estado}${u.etiqueta_estado ? ` · etiqueta ${u.etiqueta_estado}` : ''}`}>{u.numero_curto ?? u.codigo}</code>)}</div>}
+              {pode && editavel && (
+                <div className="ac">
+                  {pendente && rec.status === 'aberta' && <button className="sec" onClick={() => onEditar(c)}>Editar</button>}
+                  {pendente && <button className="sec" onClick={() => void descartar(c)}>Descartar</button>}
+                  {c.unidades.length > 0 && <button className="sec" onClick={() => setImprimir(c.unidades.map((u) => u.id))}>Reimprimir</button>}
+                  {c.status === 'etiquetada' && gestor && <button className="sec" onClick={() => setEstornar(c)}>Estornar</button>}
+                </div>)}
+            </div>
+          </div>)
+      })}
+      {imprimir && <ModalImprimir ctx={ctx} unidades={imprimir} onFechar={() => setImprimir(null)} onConcluido={() => { setImprimir(null); onMudou() }} />}
+      {estornar && <ModalEstorno ctx={ctx} c={estornar} onFechar={() => setEstornar(null)} onFeito={() => { setEstornar(null); onMudou() }} />}
+    </div>
+  )
+}
+
+function ModalEstorno({ ctx, c, onFechar, onFeito }: { ctx: Contexto; c: Captura; onFechar: () => void; onFeito: () => void }) {
+  const [motivo, setMotivo] = useState('')
+  const [erro, setErro] = useState<string | null>(null)
+  const [enviando, setEnviando] = useState(false)
+  async function ir() {
+    if (motivo.trim().length < 3) { setErro('Informe o motivo do estorno.'); return }
+    setEnviando(true); setErro(null)
+    try { await apiRecebimento.estornar(ctx.empresa, c.id, motivo.trim()); onFeito() } catch (e) { setErro(msg(e)) } finally { setEnviando(false) }
+  }
+  return (
+    <Modal titulo={`Estornar captura #${c.seq}`} onFechar={onFechar}>
+      <div className="form">
+        <p className="sub">As {c.unidades.length} unidade(s) desta captura saem do estoque e a captura volta a ficar editável. Não é possível estornar se alguma unidade já foi reservada ou vendida.</p>
+        <Campo rotulo="Motivo"><input value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ex.: tamanho errado na etiqueta" autoFocus /></Campo>
+        {erro && <div className="erro" role="alert">{erro}</div>}
+        <div className="acoes"><button type="button" className="sec" onClick={onFechar}>Voltar</button>
+          <button type="button" disabled={enviando} onClick={() => void ir()}>{enviando ? 'Estornando…' : 'Estornar'}</button></div>
+      </div>
+    </Modal>
+  )
+}
+
+/* ───────────── Configuração do fornecedor e planilha ───────────── */
+
+const CAMPOS_PLANILHA: { k: keyof LinhaCatalogo; rot: string; palavras: string[] }[] = [
+  { k: 'referencia', rot: 'Referência', palavras: ['referencia', 'ref', 'modelo', 'sku', 'cod ref', 'codigo referencia'] },
+  { k: 'codigo_barras', rot: 'Código de barras', palavras: ['ean', 'gtin', 'codigo de barras', 'cod barras', 'barras', 'cod_barras', 'codigo_barras'] },
+  { k: 'nome', rot: 'Nome', palavras: ['nome', 'descricao', 'produto', 'descricao produto'] },
+  { k: 'cor', rot: 'Cor', palavras: ['cor', 'color'] },
+  { k: 'tamanho', rot: 'Tamanho', palavras: ['tamanho', 'tam', 'size', 'grade'] },
+  { k: 'preco', rot: 'Preço original', palavras: ['preco', 'valor', 'preco venda', 'pvp', 'preco sugerido', 'price'] },
+  { k: 'url', rot: 'Link (URL)', palavras: ['url', 'link', 'site'] },
+]
+const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[_\s]+/g, ' ').trim()
+
+/** CSV com ; ou , (detecta pela primeira linha), aspas e BOM. */
+function lerCsv(texto: string): string[][] {
+  const t = texto.replace(/^﻿/, '')
+  const primeira = t.split(/\r?\n/, 1)[0] ?? ''
+  const sep = (primeira.match(/;/g)?.length ?? 0) >= (primeira.match(/,/g)?.length ?? 0) ? ';' : (primeira.includes('\t') ? '\t' : ',')
+  const linhas: string[][] = []; let lin: string[] = []; let cel = ''; let aspas = false
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i]
+    if (aspas) {
+      if (ch === '"') { if (t[i + 1] === '"') { cel += '"'; i++ } else aspas = false } else cel += ch
+    } else if (ch === '"') aspas = true
+    else if (ch === sep) { lin.push(cel); cel = '' }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && t[i + 1] === '\n') i++; lin.push(cel); cel = ''; if (lin.some((x) => x.trim())) linhas.push(lin); lin = [] }
+    else cel += ch
+  }
+  lin.push(cel); if (lin.some((x) => x.trim())) linhas.push(lin)
+  return linhas
+}
+
+function ModalFornecedor({ ctx, parceiro, nome, somenteLeitura = false, onFechar, onSalvo }: {
+  ctx: Contexto; parceiro: string; nome: string; somenteLeitura?: boolean; onFechar: () => void; onSalvo: () => void
+}) {
+  const cfg = useCarregar(() => apiRecebimento.cfgObter(ctx.empresa, parceiro), [ctx.empresa, parceiro])
+  const [d, setD] = useState<CfgFornecedor | null>(null)
+  const [pct, setPct] = useState('')
+  const [erro, setErro] = useState<string | null>(null)
+  const [info, setInfo] = useState<string | null>(null)
+  const [enviando, setEnviando] = useState(false)
+  const [csv, setCsv] = useState<{ nome: string; cab: string[]; linhas: string[][] } | null>(null)
+  const [mapa, setMapa] = useState<Partial<Record<keyof LinhaCatalogo, string>>>({})
+  const [substituir, setSubstituir] = useState(true)
+  useEffect(() => { if (cfg.dados && !d) { setD(cfg.dados); setPct(txt(cfg.dados.pct_desconto_original)) } }, [cfg.dados, d])
+  const podeEditar = !somenteLeitura && temPapel(ctx, 'admin', 'gestor', 'rentabilidade')
+  if (!d) return <Modal titulo={`Fornecedor · ${nome}`} onFechar={onFechar}>{cfg.erro ? <div className="erro">{cfg.erro}</div> : <p className="sub">Carregando…</p>}</Modal>
+  const up = <K extends keyof CfgFornecedor>(k: K, v: CfgFornecedor[K]) => setD({ ...d, [k]: v })
+  const dados = (): Partial<CfgFornecedor> => ({
+    marca_padrao: d.marca_padrao ?? null, site_url: d.site_url ?? null, plataforma: d.plataforma ?? null, busca_por: d.busca_por, padrao_etiqueta: d.padrao_etiqueta ?? null,
+    regra_preco: d.regra_preco, pct_desconto_original: num(pct), exibir_preco_original: d.exibir_preco_original, cenario_padrao: d.cenario_padrao,
+    ...(csv ? { planilha_colunas: mapa as Record<string, string> } : {}),
+  })
+  async function salvar() {
+    setErro(null); setEnviando(true)
+    try { await apiRecebimento.cfgSalvar(ctx.empresa, parceiro, dados()); onSalvo() } catch (e) { setErro(msg(e)) } finally { setEnviando(false) }
+  }
+  async function abrirCsv(arq: File | undefined) {
+    if (!arq) return
+    setErro(null); setInfo(null)
+    if (!/\.(csv|txt)$/i.test(arq.name)) { setErro('Envie a planilha em CSV (no Excel: Arquivo › Salvar como › CSV).'); return }
+    const linhas = lerCsv(await arq.text())
+    if (linhas.length < 2) { setErro('A planilha precisa de uma linha de cabeçalho e ao menos uma linha de dados.'); return }
+    const cab = linhas[0].map((c) => c.trim())
+    const salvo = d?.planilha_colunas ?? {}
+    const m: Partial<Record<keyof LinhaCatalogo, string>> = {}
+    for (const c of CAMPOS_PLANILHA) {
+      const s = salvo[c.k]
+      if (s && cab.includes(s)) { m[c.k] = s; continue }
+      const achou = cab.find((h) => c.palavras.includes(norm(h))) ?? cab.find((h) => c.palavras.some((p) => norm(h).includes(p)))
+      if (achou && !Object.values(m).includes(achou)) m[c.k] = achou
+    }
+    setMapa(m); setCsv({ nome: arq.name, cab, linhas: linhas.slice(1) })
+  }
+  const linhasMapeadas = (): LinhaCatalogo[] => {
+    if (!csv) return []
+    const idx = Object.fromEntries(Object.entries(mapa).map(([k, h]) => [k, csv.cab.indexOf(h as string)])) as Record<string, number>
+    return csv.linhas.map((l) => {
+      const o: LinhaCatalogo = {}
+      for (const c of CAMPOS_PLANILHA) { const i = idx[c.k]; if (i != null && i >= 0) { let v = (l[i] ?? '').trim(); if (c.k === 'preco') v = String(num(v) ?? ''); if (v) o[c.k] = v } }
+      return o
+    }).filter((o) => o.referencia || o.codigo_barras)
+  }
+  async function importar() {
+    const ls = linhasMapeadas()
+    if (!ls.length) { setErro('Nenhuma linha com referência ou código de barras. Confira o mapeamento das colunas.'); return }
+    if (ls.length > 20000) { setErro('Máximo de 20.000 linhas por importação.'); return }
+    setErro(null); setEnviando(true)
+    try {
+      await apiRecebimento.cfgSalvar(ctx.empresa, parceiro, dados())
+      const r = await apiRecebimento.catalogoImportar(ctx.empresa, parceiro, ls, substituir)
+      setInfo(`${r.importadas} linha(s) importada(s) da planilha ${csv?.nome}.`); setCsv(null)
+      const novo = await apiRecebimento.cfgObter(ctx.empresa, parceiro); setD(novo)
+    } catch (e) { setErro(msg(e)) } finally { setEnviando(false) }
+  }
+  const previa = csv ? linhasMapeadas().slice(0, 5) : []
+  return (
+    <Modal titulo={`Fornecedor · ${nome}`} larga onFechar={onFechar}>
+      <div className="form">
+        <fieldset disabled={!podeEditar} style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: '.6rem' }}>
+          <Campo rotulo="Marca padrão" dica="Vai para a marca da peça quando a etiqueta não disser outra."><MarcaInput empresa={ctx.empresa} valor={d.marca_padrao ?? ''} onMudar={(t) => up('marca_padrao', t)} /></Campo>
+          <Campo rotulo="Cenário padrão da nota"><select value={d.cenario_padrao} onChange={(e) => up('cenario_padrao', e.target.value as Cenario)}>{Object.entries(CENARIO).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Campo>
+          <Campo rotulo="Site do fabricante" dica="Para conferir o preço original. Na plataforma Tray o painel já abre a busca do modelo."><input value={d.site_url ?? ''} onChange={(e) => up('site_url', e.target.value)} placeholder="https://www.marca.com.br" inputMode="url" /></Campo>
+          <Campo rotulo="Plataforma da loja"><select value={d.plataforma ?? ''} onChange={(e) => up('plataforma', (e.target.value || null) as CfgFornecedor['plataforma'])}>
+            <option value="">—</option><option value="tray">Tray</option><option value="vtex">VTEX</option><option value="shopify">Shopify</option><option value="nuvemshop">Nuvemshop</option><option value="outra">Outra</option></select></Campo>
+          <Campo rotulo="Buscar no site por"><select value={d.busca_por} onChange={(e) => up('busca_por', e.target.value as CfgFornecedor['busca_por'])}><option value="modelo">Nome do modelo</option><option value="referencia">Referência</option></select></Campo>
+          <Campo rotulo="Padrão da etiqueta do fabricante" dica="Anotação livre: onde fica o preço, a referência, o código."><input value={d.padrao_etiqueta ?? ''} onChange={(e) => up('padrao_etiqueta', e.target.value)} /></Campo>
+          <Campo rotulo="Regra do preço de venda"><select value={d.regra_preco} onChange={(e) => up('regra_preco', e.target.value as CfgFornecedor['regra_preco'])}><option value="margem">Margem sobre o custo</option><option value="desconto_original">Desconto sobre o preço original</option></select></Campo>
+          <Campo rotulo="Desconto sobre o original (%)"><input inputMode="decimal" value={pct} onChange={(e) => setPct(e.target.value)} placeholder="Ex.: 40" /></Campo>
+          <label className="chk"><input type="checkbox" checked={d.exibir_preco_original} onChange={(e) => up('exibir_preco_original', e.target.checked)} /> Mostrar “de/por” na etiqueta por padrão</label>
+        </fieldset>
+
+        <div className="cx" style={{ marginTop: '.4rem' }}>
+          <h2>Planilha do fornecedor <span className="mudo">{d.planilha_linhas ? `${d.planilha_linhas} linha(s) · importada em ${dh(d.planilha_importada_em)}` : 'nenhuma importada'}</span></h2>
+          <p className="sub">Referência, código de barras, nome, cor, tamanho e preço de cada produto. Na leitura do código, o painel procura aqui quando a peça ainda não está na base. Envie em CSV (no Excel: Salvar como › CSV).</p>
+          {podeEditar && <input type="file" accept=".csv,text/csv,.txt" onChange={(e) => { void abrirCsv(e.target.files?.[0]); e.target.value = '' }} />}
+          {csv && (
+            <>
+              <p className="sub">{csv.nome}: {csv.linhas.length} linha(s). Indique a coluna de cada campo:</p>
+              <div className="mapa">
+                {CAMPOS_PLANILHA.map((c) => (
+                  <Campo key={c.k} rotulo={c.rot}>
+                    <select value={mapa[c.k] ?? ''} onChange={(e) => setMapa({ ...mapa, [c.k]: e.target.value || undefined })}>
+                      <option value="">— não tem —</option>{csv.cab.map((h, i) => <option key={`${h}-${i}`} value={h}>{h || `(coluna ${i + 1})`}</option>)}
+                    </select>
+                  </Campo>))}
+              </div>
+              {previa.length > 0 && (
+                <div className="tabela-rolavel prev"><table>
+                  <thead><tr>{CAMPOS_PLANILHA.map((c) => <th key={c.k}>{c.rot}</th>)}</tr></thead>
+                  <tbody>{previa.map((l, i) => <tr key={i}>{CAMPOS_PLANILHA.map((c) => <td key={c.k}>{l[c.k] ?? ''}</td>)}</tr>)}</tbody>
+                </table></div>)}
+              <label className="chk"><input type="checkbox" checked={substituir} onChange={(e) => setSubstituir(e.target.checked)} /> Substituir a planilha anterior deste fornecedor</label>
+              <div className="acoes"><button type="button" className="sec" onClick={() => setCsv(null)}>Descartar arquivo</button>
+                <button type="button" disabled={enviando} onClick={() => void importar()}>{enviando ? 'Importando…' : `Importar ${linhasMapeadas().length} linha(s)`}</button></div>
+            </>)}
+        </div>
+        {info && <div className="aviso ok" role="status">{info}</div>}
+        {erro && <div className="erro" role="alert">{erro}</div>}
+        <div className="acoes">
+          <button type="button" className="sec" onClick={onFechar}>Fechar</button>
+          {podeEditar && <button type="button" disabled={enviando} onClick={() => void salvar()}>Salvar configuração</button>}
+        </div>
+      </div>
+    </Modal>
+  )
+}
+

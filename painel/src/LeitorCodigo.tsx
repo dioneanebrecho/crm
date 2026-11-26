@@ -5,17 +5,17 @@ import { useEffect, useRef, useState } from 'react'
 // baixa sob demanda um leitor em WebAssembly, servido pelo próprio painel: nenhuma imagem sai do aparelho.
 const FORMATOS = ['qr_code', 'code_128', 'code_39', 'ean_13']
 
-interface Detectado { rawValue: string }
+interface Detectado { rawValue: string; format?: string }
 interface Detector { detect: (origem: CanvasImageSource) => Promise<Detectado[]> }
 type ConstrutorNativo = new (o: { formats: string[] }) => Detector
 interface JanelaComDetector extends Window { BarcodeDetector?: ConstrutorNativo & { getSupportedFormats?: () => Promise<string[]> } }
 
-async function criarDetector(): Promise<{ detector: Detector; nativo: boolean }> {
+export async function criarDetector(formatos: string[] = FORMATOS): Promise<{ detector: Detector; nativo: boolean }> {
   const Nativo = (window as JanelaComDetector).BarcodeDetector
   if (Nativo?.getSupportedFormats) {
     try {
       const suportados = await Nativo.getSupportedFormats()
-      const formats = FORMATOS.filter((f) => suportados.includes(f))
+      const formats = formatos.filter((f) => suportados.includes(f))
       if (formats.length > 0) return { detector: new Nativo({ formats }), nativo: true }
     } catch { /* cai no leitor em WebAssembly */ }
   }
@@ -24,7 +24,7 @@ async function criarDetector(): Promise<{ detector: Detector; nativo: boolean }>
     import('zxing-wasm/reader/zxing_reader.wasm?url'),
   ])
   mod.setZXingModuleOverrides({ locateFile: (caminho: string, prefixo: string) => (caminho.endsWith('.wasm') ? wasm.default : prefixo + caminho) })
-  return { detector: new mod.BarcodeDetector({ formats: FORMATOS as never }) as Detector, nativo: false }
+  return { detector: new mod.BarcodeDetector({ formats: formatos as never }) as Detector, nativo: false }
 }
 
 // aviso sonoro curto: confirma a leitura sem a pessoa precisar olhar para a tela
@@ -121,4 +121,18 @@ export function LeitorCodigo({ onLer, onFechar, ocupado }: { onLer: (codigo: str
           </>}
     </div>
   )
+}
+
+// Formatos das etiquetas de fabricante (EAN/UPC no varejo de moda) além do QR e do Code 128 das nossas.
+const FORMATOS_FABRICANTE = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'code_93', 'itf', 'codabar', 'qr_code', 'data_matrix']
+
+/** Lê o código de barras de uma foto (tirada pelo input de arquivo com a câmera traseira; funciona em http, sem getUserMedia). */
+export async function lerCodigoDaFoto(arquivo: Blob): Promise<{ codigo: string; formato: string | null } | null> {
+  const { detector } = await criarDetector(FORMATOS_FABRICANTE)
+  const bmp = await createImageBitmap(arquivo)
+  try {
+    const achados = await detector.detect(bmp)
+    const a = achados.find((x) => x.rawValue?.trim())
+    return a ? { codigo: a.rawValue.trim(), formato: a.format ?? null } : null
+  } finally { bmp.close() }
 }
