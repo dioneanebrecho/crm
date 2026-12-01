@@ -1,0 +1,8 @@
+-- 0098c (pedido 049, fase 4): a lista de envios passa a trazer a etiqueta e o provedor,
+-- e a configuração da expedição ganha margem, remetente da loja e os provedores de frete.
+-- O SQL aplicado está no histórico do Supabase (name = '0098c_expedicao_lista_e_config').
+-- Para ver na íntegra:
+--   select array_to_string(statements, E';\n') from supabase_migrations.schema_migrations
+--    where name = '0098c_expedicao_lista_e_config';
+-- Funções recriadas: api.expedicoes, api.expedicao_cfg_obter, api.expedicao_cfg_salvar;
+-- função nova: api.expedicao_provedor_salvar(empresa, provedor, cotar, emitir).

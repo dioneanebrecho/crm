@@ -1,6 +1,6 @@
 # Pedido de mudança 049: expedição completa — conferência por código de barras, cotação de frete, financeiro dos dois lados e rastreio automático
 
-Data: 26/11/2026 · Situação: **fases 1 a 3 implementadas e testadas** (migrations 0094a, 0094d e 0094e aplicadas; painel com `tsc` e `build` ok). Fases 4 a 7 (Melhor Envio, webhook, aviso de WhatsApp, Correios) seguem como desenho. Continuação do pedido 048 (expedição consolidada).
+Data: 26/11/2026 · Situação: **fases 1 a 3 no ar; fase 4 construída e testada sem a conta do provedor** (migrations 0094a, 0094d e 0094e aplicadas; painel com `tsc` e `build` ok). Fases 4 a 7 (Melhor Envio, webhook, aviso de WhatsApp, Correios) seguem como desenho. Continuação do pedido 048 (expedição consolidada).
 
 > **Feito nesta rodada (26/11/2026)**
 > - **0094a — conferência por código de barras.** `venda.rel_expedicao_item_conferido`, peso e medidas em `venda.mov_expedicao`, situações `aguardando_conferencia` e `conferida` no lugar de `aguardando_frete`, e `venda.cfg_expedicao`. APIs `expedicao_por_codigo`, `expedicao_conferencia`, `expedicao_conferir_peca`, `expedicao_fechar_conferencia`, `expedicao_reabrir_conferencia`, `expedicao_cfg_obter/salvar`. `expedicao_montar` devolve o envio à bancada quando entra peça nova depois da conferência; `expedicao_definir_frete` recusa envio não conferido.
@@ -11,6 +11,10 @@ Data: 26/11/2026 · Situação: **fases 1 a 3 implementadas e testadas** (migrat
 > - **0094g — Melhor Envio em Integrações → Fretes.** `melhor_envio` (e `correios`) liberados nos CHECKs de `engine.cfg_integracao` e `engine.mov_outbox`; parâmetros `ambiente`, `client_id` e `user_agent` (o `User-Agent` que a API exige) e o segredo `client_secret`. Só o cadastro: a cotação e a compra ainda não chamam a API.
 > - **Simulação:** a Expedição demonstra a cotação comparativa (PAC, SEDEX, Jadlog, com Correios direto recusado por falta dos serviços 38202/38210), o Pix do frete pela Getnet com "cliente pagou" e a compra de etiqueta com PDF, rastreio e custo em contas a pagar — tudo fictício.
 > - **Leitura por câmera:** a Conferência tem "Ler com a câmera" para celular e coletor Android, sem aplicativo. Usa a `BarcodeDetector` nativa do Chrome no Android e, onde ela não existe (iPhone), baixa sob demanda um leitor em WebAssembly servido pelo próprio painel (chunk separado de 946 KB: quem está no Android nunca baixa). Exige https.
+> - **Fase 4 — cotação e etiqueta (migrations 0098a a 0098d).** `venda.cfg_frete_provedor`, `venda.mov_cotacao_frete` e `venda.mov_etiqueta_envio`; APIs `expedicao_cotar`, `expedicao_cotacoes`, `expedicao_comprar_etiqueta`, `expedicao_etiqueta`, `expedicao_cancelar_etiqueta`, `expedicao_provedor_salvar`; serviços `svc_cotacao_registrar`, `svc_etiqueta_registrar`, `svc_expedicao_entregue`. `expedicao_definir_frete` passou a aceitar a cotação escolhida (7º parâmetro) e copia serviço, transportadora, prazo, provedor e custo. `venda.etiqueta_payload` monta o carrinho inteiro no banco — o worker só assina e envia. Margem (`margem_frete_pct`) e remetente da loja entraram em `venda.cfg_expedicao`. Teste `sql/testes/98_testes_cotacao_etiqueta.sql` passou, cobrindo inclusive o caminho de integração desligada.
+> - **Edge Functions escritas, NÃO publicadas:** `melhor-envio-oauth` (o Melhor Envio não tem client_credentials: exige um aceite no navegador), `melhor-envio-worker` (cotação, carrinho → checkout → geração → impressão → rastreio, com saldo conferido antes de gastar) e `melhor-envio-notificacao` (webhook com HMAC em `x-me-signature`). Registradas em `supabase/config.toml` com `verify_jwt = false`. **Nenhuma linha delas foi executada** — os pontos marcados `[validar]` só fecham em homologação.
+> - **Painel:** "Cotar frete" passou a valer fora da simulação, com tabela comparativa, marcação de mais barato e mais rápido, margem aplicada no "a cobrar" e motivo por provedor que falhou; "Valor à mão" continua para motoboy e retirada; "Comprar etiqueta" aparece com o frete resolvido.
+> - **Falta para a fase 4 rodar:** a conta e o aplicativo no Melhor Envio; publicar as três funções e agendar o worker; e uma tela para o remetente da loja e a transportadora padrão (hoje só por SQL — mas nada disso é necessário antes de a conta existir).
 > - **Não feito:** cotação, compra de etiqueta, webhook e aviso automático no WhatsApp (fases 4 a 6) — e a conferência visual da tela no navegador, que ficou para a Ane.
 
 ---
@@ -341,7 +345,7 @@ Ajuda e manual: verbetes de Conferência, Cotação de frete, Etiqueta e Avisos 
 | **1 ✅** | 0094a conferência + tela de bipagem | — (entregue) |
 | **2 ✅** | 0094d rastreio unificado (`mov_envio`) | — (entregue; o `/rastreio` voltou a funcionar) |
 | **3 ✅** | 0094e financeiro do frete | — (entregue; naturezas semeadas do plano de contas) |
-| **4** | 0094b + 0094c + worker + OAuth Melhor Envio | conta e app no Melhor Envio (sandbox primeiro) |
+| **4 ⚙️** | 0098a–0098d + worker + OAuth (construídos e testados no que não depende da API) | conta e app no Melhor Envio para validar em sandbox |
 | **5** | webhook de rastreio | app publicado com URL pública |
 | **6** | 0094f aviso de WhatsApp | **template aprovado pela Meta** |
 | **7** | Correios como segunda cotação | contrato + 38202/38210 no cartão |

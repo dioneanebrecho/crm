@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useEstadoTela } from '../abas'
 import type { Contexto } from '../App'
-import { ABERTOS, apiExpedicao, ESTADO_EXP, SITUACAO_TITULO, type Conferencia, type CotacaoFrete, type Expedicao as Exp, type Pendente, type Rastreio, type TituloFrete } from '../apiExpedicao'
+import { ABERTOS, apiExpedicao, ESTADO_EXP, SITUACAO_TITULO, type Conferencia, type Cotacoes, type CotacaoFrete, type Expedicao as Exp, type Pendente, type Rastreio, type TituloFrete } from '../apiExpedicao'
 import { brl, hora } from '../apiVendas'
 import { Abas, Campo, Formulario, Modal, useCarregar, Vazio, Titulo } from '../ui'
 import { Roteiro } from '../roteiro'
 import { bipeErro, bipeOk, LeitorCodigo } from '../LeitorCodigo'
-import { criarDemoExpedicao, type FonteDemoExpedicao } from './expedicaoDemo'
+import { criarDemoExpedicao } from './expedicaoDemo'
 
 const PASSOS = [
   { id: 'montou', texto: <>Na aba <strong>A montar</strong>, clique em <strong>Montar envio</strong> na Mariana Costa (3 peças pagas em momentos diferentes viram um envio só).</> },
@@ -144,17 +144,17 @@ export default function Expedicao({ ctx, abrir }: { ctx: Contexto; abrir?: (id: 
                 {x.enviada_em && ` · enviado ${hora(x.enviada_em)}`}</div>}
               {podeSim && <div className="acoes">
                 {x.estado === 'aguardando_conferencia' && <button onClick={() => { setConferindo(x.id); setAba('conferencia') }}>Conferir peças</button>}
-                {demo && ['conferida', 'frete_cobrado'].includes(x.estado) && <button onClick={() => setCotar(x)}>Cotar frete</button>}
-                {['conferida', 'frete_cobrado'].includes(x.estado) && <button className={demo ? 'sec' : ''} onClick={() => setFrete(x)}>{x.estado === 'conferida' ? 'Definir frete' : 'Alterar frete'}</button>}
+                {['conferida', 'frete_cobrado'].includes(x.estado) && <button onClick={() => setCotar(x)}>Cotar frete</button>}
+                {['conferida', 'frete_cobrado'].includes(x.estado) && <button className="sec" onClick={() => setFrete(x)}>{x.estado === 'conferida' ? 'Valor à mão' : 'Alterar frete'}</button>}
                 {x.estado === 'conferida' && <button className="sec" onClick={() => setRefazer(x)}>Refazer conferência</button>}
                 {demo && x.estado === 'frete_cobrado' && <button onClick={async () => {
                   setAviso(null)
                   try { await fonteDemo.simularPagamentoGetnet(x.id); atualizar() } catch (e) { setAviso((e as Error).message) }
                 }}>Simular: cliente pagou pela Getnet</button>}
                 {x.estado === 'frete_cobrado' && (demo || podeFin) && <button className="sec" onClick={() => setPago(x)}>Frete pago</button>}
-                {demo && x.estado === 'pronta' && !x.etiqueta && <button onClick={async () => {
+                {x.estado === 'pronta' && !x.etiqueta && <button onClick={async () => {
                   setAviso(null)
-                  try { await fonteDemo.comprarEtiqueta(x.id); atualizar() } catch (e) { setAviso((e as Error).message) }
+                  try { await fonte.comprarEtiqueta(ctx.empresa, x.id); atualizar() } catch (e) { setAviso((e as Error).message) }
                 }}>Comprar etiqueta</button>}
                 {['pronta', 'enviada', 'entregue'].includes(x.estado) && (demo || podeFin) && <button className="sec" onClick={() => setCusto(x)}>{x.custo_frete === null ? 'Custo da postagem' : 'Corrigir custo'}</button>}
                 {x.estado === 'pronta' && <button onClick={() => setEnviar(x)}>Enviar (rastreio)</button>}
@@ -163,7 +163,7 @@ export default function Expedicao({ ctx, abrir }: { ctx: Contexto; abrir?: (id: 
               </div>}
             </article>))}</div>)}
 
-      {cotar && <ModalCotacao exp={cotar} fonte={fonteDemo} onFechar={() => setCotar(null)} onPronto={() => { setCotar(null); atualizar() }} />}
+      {cotar && <ModalCotacao exp={cotar} ctx={ctx} fonte={fonte} onFechar={() => setCotar(null)} onPronto={() => { setCotar(null); atualizar() }} />}
       {frete && <ModalFrete exp={frete} ctx={ctx} fonte={fonte} onFechar={() => setFrete(null)} onPronto={() => { setFrete(null); atualizar() }} />}
       {custo && <ModalCusto exp={custo} ctx={ctx} fonte={fonte} onFechar={() => setCusto(null)} onPronto={() => { setCusto(null); atualizar() }} />}
       {verRastreio && <ModalRastreio exp={verRastreio} ctx={ctx} fonte={fonte} demo={demo} podeSim={podeSim}
@@ -322,54 +322,69 @@ function PainelConferencia({ ctx, fonte, demo, podeSim, expedicaoId, onEscolher,
 }
 
 // ---------------------------------------------------------------- cotação de frete (fase 4: Melhor Envio)
-function ModalCotacao({ exp, fonte, onFechar, onPronto }: { exp: Exp; fonte: FonteDemoExpedicao; onFechar: () => void; onPronto: () => void }) {
+function ModalCotacao({ exp, ctx, fonte, onFechar, onPronto }: { exp: Exp; ctx: Contexto; fonte: typeof apiExpedicao; onFechar: () => void; onPronto: () => void }) {
   const [erro, setErro] = useState<string | null>(null)
+  const [cot, setCot] = useState<Cotacoes | null>(null)
+  const [carregando, setCarregando] = useState(true)
   const [escolhida, setEscolhida] = useState<string | null>(null)
   const [aCobrar, setACobrar] = useState('')
   const [enviando, setEnviando] = useState(false)
-  const cot = useCarregar<CotacaoFrete[]>(() => fonte.cotar(exp.id), [exp.id])
-  const lista = (cot.dados ?? []).filter((c) => !c.erro)
-  const falhas = (cot.dados ?? []).filter((c) => c.erro)
-  const maisBarata = lista.length ? lista.reduce((a, b) => (a.custo <= b.custo ? a : b)).id : null
-  const maisRapida = lista.length ? lista.reduce((a, b) => (a.prazo_max <= b.prazo_max ? a : b)).id : null
 
-  function escolher(c: CotacaoFrete) { setEscolhida(c.id); setACobrar(c.a_cobrar.toFixed(2).replace('.', ',')) }
+  async function cotar() {
+    setErro(null); setCarregando(true)
+    try { await fonte.cotar(ctx.empresa, exp.id); setCot(await fonte.cotacoes(ctx.empresa, exp.id)) }
+    catch (e) { setErro((e as Error).message) }
+    finally { setCarregando(false) }
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { void cotar() }, [exp.id])
+
+  const opcoes = cot?.opcoes ?? []
+  const boas = opcoes.filter((c) => !c.erro && c.custo !== null)
+  const falhas = opcoes.filter((c) => c.erro)
+  const maisBarata = boas.length ? boas.reduce((a, b) => ((a.custo ?? 0) <= (b.custo ?? 0) ? a : b)).id : null
+  const maisRapida = boas.length ? boas.reduce((a, b) => ((a.prazo_max ?? 99) <= (b.prazo_max ?? 99) ? a : b)).id : null
+
+  function escolher(c: CotacaoFrete) { setEscolhida(c.id); setACobrar((c.a_cobrar ?? c.custo ?? 0).toFixed(2).replace('.', ',')) }
   async function cobrar() {
     if (!escolhida) return
     const v = Number(aCobrar.replace(/\./g, '').replace(',', '.'))
     if (!(v > 0)) { setErro('Informe quanto cobrar da cliente.'); return }
     setErro(null); setEnviando(true)
-    try { await fonte.escolherCotacao(exp.id, escolhida, v); onPronto() }
+    try { await fonte.definirFrete(ctx.empresa, exp.id, v, null, null, false, escolhida); onPronto() }
     catch (e) { setErro((e as Error).message); setEnviando(false) }
   }
   return (
     <Modal titulo={`Cotar frete · envio ${exp.numero ?? ''}`} onFechar={onFechar} larga>
       <p className="mudo pequeno">
         Caixa conferida: {exp.peso_g ? `${(exp.peso_g / 1000).toFixed(3).replace('.', ',')} kg` : 'sem peso'}
-        {exp.comprimento_cm ? ` · ${exp.comprimento_cm}×${exp.largura_cm}×${exp.altura_cm} cm` : ''} · CEP de destino do endereço da cliente.
+        {exp.comprimento_cm ? ` · ${exp.comprimento_cm}×${exp.largura_cm}×${exp.altura_cm} cm` : ''} · destino no endereço da cliente.
+        {cot && cot.margem_pct > 0 ? ` Margem configurada: ${cot.margem_pct}%.` : ''}
       </p>
       {erro && <div className="erro" role="alert">{erro}</div>}
-      {cot.erro ? <div className="erro">{cot.erro}</div> : !cot.dados ? <p className="mudo">Cotando…</p> : <>
-        <div className="tabela-rolagem"><table>
+      {carregando ? <p className="mudo">Cotando…</p> : <>
+        {boas.length > 0 && <div className="tabela-rolagem"><table>
           <thead><tr><th /><th>Transportadora</th><th>Serviço</th><th>Prazo</th><th>Custo</th><th>A cobrar</th></tr></thead>
-          <tbody>{lista.map((c) => (
+          <tbody>{boas.map((c) => (
             <tr key={c.id} className={escolhida === c.id ? 'sel' : ''}>
               <td><input type="radio" name="cotacao" checked={escolhida === c.id} onChange={() => escolher(c)} aria-label={`${c.transportadora} ${c.servico}`} /></td>
-              <td>{c.transportadora}</td>
-              <td>{c.servico}
+              <td>{c.transportadora ?? '—'}</td>
+              <td>{c.servico ?? '—'}
                 {c.id === maisBarata && <span className="selo selo-disponivel" style={{ marginLeft: 6 }}>mais barato</span>}
                 {c.id === maisRapida && c.id !== maisBarata && <span className="selo selo-reservada" style={{ marginLeft: 6 }}>mais rápido</span>}</td>
-              <td>{c.prazo_min === c.prazo_max ? `${c.prazo_max} dias` : `${c.prazo_min} a ${c.prazo_max} dias`}</td>
+              <td>{c.prazo_max === null ? '—' : c.prazo_min === c.prazo_max ? `${c.prazo_max} dias` : `${c.prazo_min} a ${c.prazo_max} dias`}</td>
               <td>{brl(c.custo)}</td>
               <td>{escolhida === c.id
                 ? <input inputMode="decimal" value={aCobrar} onChange={(e) => setACobrar(e.target.value)} style={{ width: 90 }} aria-label="Valor a cobrar" />
                 : brl(c.a_cobrar)}</td>
-            </tr>))}</tbody></table></div>
-        {falhas.map((c) => <p key={c.id} className="mudo pequeno">{c.transportadora}: {c.erro}</p>)}
-        <p className="mudo pequeno">O <strong>custo</strong> é o que a loja paga ao comprar a etiqueta (vira contas a pagar). O <strong>a cobrar</strong> é o que vai no Pix da cliente — dá para ajustar.</p>
+            </tr>))}</tbody></table></div>}
+        {boas.length === 0 && <Vazio titulo="Nenhuma cotação" texto="Nenhum provedor devolveu preço para este envio. Veja os motivos abaixo." />}
+        {falhas.map((c) => <p key={c.id} className="mudo pequeno">{c.transportadora ?? c.provedor}: {c.erro}</p>)}
+        <p className="mudo pequeno">O <strong>custo</strong> é o que a loja paga ao comprar a etiqueta (vira contas a pagar). O <strong>a cobrar</strong> é o que vai no link da cliente — dá para ajustar.</p>
         <div className="acoes">
           <button disabled={!escolhida || enviando} onClick={cobrar}>Cobrar da cliente</button>
-          <button className="sec" onClick={onFechar}>Cancelar</button>
+          <button type="button" className="sec" disabled={carregando} onClick={() => void cotar()}>Cotar de novo</button>
+          <button type="button" className="sec" onClick={onFechar}>Cancelar</button>
         </div>
       </>}
     </Modal>

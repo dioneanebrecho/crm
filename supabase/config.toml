@@ -41,3 +41,12 @@ verify_jwt = false
 # Notificação da Getnet: sem JWT; a proteção é o segredo "k" na URL (Integrações > Pagamentos). NÃO PUBLICADA ainda.
 [functions.getnet-notificacao]
 verify_jwt = false
+
+# Melhor Envio (pedido 049, fase 4) — NÃO PUBLICADAS: aguardam a conta e o aplicativo.
+# Retorno da autorização: a proteção é o state de uso único (10 min).
+[functions.melhor-envio-oauth]
+verify_jwt = false
+
+# Webhook de rastreio: a proteção é a assinatura HMAC em x-me-signature (Client Secret do aplicativo).
+[functions.melhor-envio-notificacao]
+verify_jwt = false

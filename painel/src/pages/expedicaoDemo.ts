@@ -10,10 +10,7 @@ interface Ped { id: string; numero: string; cliente: string; endereco: string; p
 
 export type FonteDemoExpedicao = Fonte & {
   simularPagamentoReserva: () => string | null
-  // fase 4 (Melhor Envio) e Getnet: ainda não existem no banco, aqui só para demonstrar como vai ficar
-  cotar: (exp: string) => Promise<CotacaoFrete[]>
-  escolherCotacao: (exp: string, cotacao: string, aCobrar: number) => Promise<{ estado: string }>
-  comprarEtiqueta: (exp: string) => Promise<EtiquetaEnvio>
+  // a notificação da Getnet não existe na simulação: este botão faz o papel dela
   simularPagamentoGetnet: (exp: string) => Promise<string>
 }
 
@@ -41,7 +38,7 @@ export function criarDemoExpedicao(aoEvento: (e: string) => void): FonteDemoExpe
     { id: 'p8', numero: '1031', cliente: 'sandra', endereco: 'sandra', pecas: [{ codigo: 'VES-002-G-001', descricao: 'Vestido longo estampado G' }], valor: 119.9, pago_em: h(72), exp: 'e3' },
   ]
   type E = Omit<Expedicao, 'pedidos' | 'valor_itens' | 'reservas_acumuladas' | 'parceiro' | 'endereco' | 'conferidos' | 'itens_total' | 'resultado_frete'>
-    & { cliente: string; bipados: string[]; etiqueta: EtiquetaEnvio | null; pix_copia_cola: string | null }
+    & { cliente: string; bipados: string[]; etiqueta: EtiquetaEnvio | null; pix_copia_cola: string | null; cotacao_id?: string | null }
   const exps: E[] = [
     { id: 'e1', numero: 41, estado: 'frete_cobrado', parceiro_id: 'renata', cliente: 'renata', valor_frete: 18.5, frete_gratis: false, servico: 'PAC', prazo_dias: 6,
       transportadora: null, codigo_rastreio: null, url_rastreio: null, frete_link: 'https://pagamento.exemplo/frete-41', criado_em: h(25), enviada_em: null, entregue_em: null,
@@ -67,6 +64,7 @@ export function criarDemoExpedicao(aoEvento: (e: string) => void): FonteDemoExpe
     const cents = valor.toFixed(2)
     return `00020126580014BR.GOV.BCB.PIX0136fictic1a-0000-4000-8000-frete${String(numero).padStart(4, '0')}52040000530398654${String(cents.length).padStart(2, '0')}${cents}5802BR5909ANE BRECHO6009UBERLANDIA62070503***6304F${String(numero).padStart(3, '0')}`
   }
+  const cotadas: Record<string, CotacaoFrete[]> = {}
   const pausa = <T,>(v: T) => new Promise<T>((r) => setTimeout(() => r(v), 150))
   const achar = (id: string) => { const x = exps.find((e) => e.id === id); if (!x) throw new Error('envio não encontrado'); return x }
   const pecasDo = (id: string) => peds.filter((p) => p.exp === id).flatMap((p) => p.pecas)
@@ -194,12 +192,16 @@ export function criarDemoExpedicao(aoEvento: (e: string) => void): FonteDemoExpe
       return pausa(undefined)
     },
 
-    definirFrete: (_e, id, valor, servico, prazo, gratis) => {
+    definirFrete: (_e, id, valor, servico, prazo, gratis, cotacao = null) => {
       const x = achar(id)
+      const esc = cotacao ? (cotadas[id] ?? []).find((c) => c.id === cotacao) : null
+      if (cotacao && !esc) throw new Error('cotação não encontrada para este envio')
+      if (esc?.erro) throw new Error(`esta cotação veio com erro: ${esc.erro}`)
+      if (esc) Object.assign(x, { transportadora: esc.transportadora, custo_frete: esc.custo, cotacao_id: esc.id })
       if (x.estado === 'aguardando_conferencia') throw new Error('confira as peças e informe o peso antes de cobrar o frete')
       if (!['conferida', 'frete_cobrado'].includes(x.estado)) throw new Error(`o frete deste envio não pode mais ser alterado (situação: ${x.estado})`)
       if (valor < 0) throw new Error('frete inválido')
-      Object.assign(x, { servico, prazo_dias: prazo })
+      Object.assign(x, { servico: servico ?? esc?.servico ?? x.servico, prazo_dias: prazo ?? esc?.prazo_max ?? x.prazo_dias })
       if (gratis || valor === 0) {
         Object.assign(x, { valor_frete: 0, frete_gratis: true, frete_link: null, pix_copia_cola: null, titulo_receber: null, estado: 'pronta' as EstadoExpedicao })
         aoEvento('gratis')
@@ -264,52 +266,44 @@ export function criarDemoExpedicao(aoEvento: (e: string) => void): FonteDemoExpe
       aoEvento('desfez')
       return pausa(undefined)
     },
-    // ---------------- fase 4: cotação e etiqueta do Melhor Envio (fictícias)
-    cotar: (id) => {
+    // ---------------- fase 4: cotação e etiqueta do Melhor Envio (fictícias, mesmo formato da API)
+    cotar: (_e, id) => {
       const x = achar(id)
       if (!['conferida', 'frete_cobrado'].includes(x.estado)) throw new Error('confira as peças e informe o peso antes de cotar')
       const kg = (x.peso_g ?? 700) / 1000
       const r2 = (v: number) => Math.round(v * 100) / 100
-      const l: CotacaoFrete[] = [
+      cotadas[id] = [
         { id: `${id}-1`, provedor: 'melhor_envio', transportadora: 'Correios', servico: 'PAC', custo: r2(14.9 + kg * 3.5), a_cobrar: r2(14.9 + kg * 3.5), prazo_min: 6, prazo_max: 8, erro: null },
         { id: `${id}-2`, provedor: 'melhor_envio', transportadora: 'Correios', servico: 'SEDEX', custo: r2(22.4 + kg * 5.2), a_cobrar: r2(22.4 + kg * 5.2), prazo_min: 2, prazo_max: 3, erro: null },
         { id: `${id}-3`, provedor: 'melhor_envio', transportadora: 'Jadlog', servico: '.Package', custo: r2(17.8 + kg * 4), a_cobrar: r2(17.8 + kg * 4), prazo_min: 4, prazo_max: 5, erro: null },
-        { id: `${id}-4`, provedor: 'correios', transportadora: 'Correios (contrato)', servico: 'SEDEX', custo: 0, a_cobrar: 0, prazo_min: 0, prazo_max: 0, erro: 'contrato sem os serviços 38202/38210 liberados' },
+        { id: `${id}-4`, provedor: 'correios', transportadora: 'Correios (contrato)', servico: 'SEDEX', custo: null, a_cobrar: null, prazo_min: null, prazo_max: null, erro: 'contrato sem os serviços 38202/38210 liberados' },
       ]
       aoEvento('cotou')
-      return pausa(l.sort((a, b) => (a.erro ? 1 : 0) - (b.erro ? 1 : 0) || a.custo - b.custo))
+      return pausa({ rodada: 1, pedidos: 1 })
     },
-    escolherCotacao: (id, cotacao, aCobrar) => {
+    cotacoes: (_e, id) => {
       const x = achar(id)
-      const kg = (x.peso_g ?? 700) / 1000
-      const r2 = (v: number) => Math.round(v * 100) / 100
-      const mapa: Record<string, { t: string; s: string; c: number; p: number }> = {
-        '1': { t: 'Correios', s: 'PAC', c: r2(14.9 + kg * 3.5), p: 8 },
-        '2': { t: 'Correios', s: 'SEDEX', c: r2(22.4 + kg * 5.2), p: 3 },
-        '3': { t: 'Jadlog', s: '.Package', c: r2(17.8 + kg * 4), p: 5 },
-      }
-      const esc = mapa[cotacao.slice(-1)]
-      if (!esc) throw new Error('cotação não encontrada')
-      Object.assign(x, { transportadora: esc.t, servico: esc.s, prazo_dias: esc.p, custo_frete: esc.c,
-        valor_frete: aCobrar, frete_gratis: false, frete_link: `https://pagamento.exemplo/frete-${x.numero}`,
-        pix_copia_cola: pixFicticio(x.numero ?? 0, aCobrar),
-        titulo_receber: titulo(x.numero ?? 0, 'aberto', aCobrar, aCobrar),
-        titulo_pagar: titulo((x.numero ?? 0) * 10, 'aberto', esc.c, esc.c),
-        estado: 'frete_cobrado' as EstadoExpedicao })
-      aoEvento('cobrou')
-      return pausa({ estado: 'frete_cobrado' })
+      const l = (cotadas[id] ?? []).slice().sort((a, b) => Number(!!a.erro) - Number(!!b.erro) || (a.custo ?? 0) - (b.custo ?? 0))
+      return pausa({ rodada: l.length ? 1 : null, pedida_em: null, margem_pct: 0, escolhida_id: x.cotacao_id ?? null, opcoes: l })
     },
-    comprarEtiqueta: (id) => {
+    comprarEtiqueta: (_e, id) => {
       const x = achar(id)
       if (x.estado !== 'pronta') throw new Error(`a etiqueta só é comprada depois do frete pago (situação: ${x.estado})`)
-      if (x.etiqueta) throw new Error('a etiqueta deste envio já foi comprada')
+      if (x.etiqueta) throw new Error('este envio já tem etiqueta')
       const cod = `AA${String(100000000 + (x.numero ?? 0) * 7919).slice(0, 9)}BR`
-      const et: EtiquetaEnvio = { estado: 'gerada', protocolo: `ORD-2026-${String(x.numero ?? 0).padStart(6, '0')}`,
-        custo: x.custo_frete ?? 18.4, etiqueta_url: `https://sandbox.melhorenvio.com.br/imprimir/fict${x.numero}`, codigo_rastreio: cod }
+      const et: EtiquetaEnvio = { estado: 'gerada', provedor: 'melhor_envio', protocolo: `ORD-2026-${String(x.numero ?? 0).padStart(6, '0')}`,
+        custo: x.custo_frete ?? 18.4, etiqueta_url: `https://sandbox.melhorenvio.com.br/imprimir/fict${x.numero}`, codigo_rastreio: cod, erro: null }
       Object.assign(x, { etiqueta: et, custo_frete: et.custo, transportadora: x.transportadora ?? 'Correios',
         titulo_pagar: titulo((x.numero ?? 0) * 10, 'baixado', et.custo ?? 0, 0) })
       aoEvento('etiqueta')
-      return pausa(et)
+      return pausa({ estado: 'gerada' })
+    },
+    etiqueta: (_e, id) => pausa(achar(id).etiqueta),
+    cancelarEtiqueta: (_e, id) => {
+      const x = achar(id)
+      if (!x.etiqueta) throw new Error('este envio não tem etiqueta')
+      Object.assign(x, { etiqueta: { ...x.etiqueta, estado: 'cancelada' as const } })
+      return pausa(undefined)
     },
     // ---------------- Getnet: a cliente paga o frete pelo link e a notificação solta o envio sozinha
     simularPagamentoGetnet: (id) => {
@@ -326,6 +320,11 @@ export function criarDemoExpedicao(aoEvento: (e: string) => void): FonteDemoExpe
       natureza_custo_frete_id: null, natureza_custo_frete: 'DESPESAS OPERACIONAIS > Despesas com vendas > Logística de entrega > Frete de envio',
       cr_receita_frete_id: null, cr_custo_frete_id: null,
       parceiro_transportadora_id: null, parceiro_transportadora: 'Correios (fictício)', conta_frete_id: null,
+      margem_frete_pct: 0,
+      remetente: { nome: 'Ane Brechó (fictício)', documento: null, ie: 'ISENTO', cep: '38400100', logradouro: 'Av Afonso Pena',
+        numero: '200', complemento: null, bairro: 'Centro', municipio: 'Uberlândia', uf: 'MG', telefone: null, email: null },
+      provedores: [{ provedor: 'melhor_envio', cotar: true, emitir: true, modo: 'simulado' },
+                   { provedor: 'correios', cotar: false, emitir: false, modo: 'desligado' }],
     }),
     salvarCfg: () => pausa(undefined),
   }
