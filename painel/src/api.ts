@@ -119,7 +119,7 @@ export interface TesteLinha { em: string; ok: boolean; http_status: number | nul
 export interface ResultadoTeste { ok: boolean; mensagem: string; aviso: string | null; detalhes: Record<string, unknown>; duracao_ms: number }
 
 // Edge Functions: o valor de um segredo só trafega daqui até a função (HTTPS) e vai direto ao Vault.
-async function funcao<T>(nome: string, corpo: Record<string, unknown>): Promise<T> {
+export async function funcao<T>(nome: string, corpo: Record<string, unknown>): Promise<T> {
   let { data, error } = await supabase.functions.invoke(nome, { body: corpo })
   // Sessão expirada (aba aberta há muito tempo): renova uma vez e tenta de novo.
   if (error && (error as { context?: Response }).context?.status === 401) {

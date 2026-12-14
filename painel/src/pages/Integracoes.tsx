@@ -3,6 +3,7 @@ import { apiIntegracoes as api, apiAssistente, type ConfigAssistente, type Integ
 import { Abas, Campo, Modal, Vazio, useCarregar, Titulo } from '../ui'
 import type { Contexto } from '../App'
 import { apiVendas } from '../apiVendas'
+import AutomacaoDmCartao from './AutomacaoDmCartao'
 
 interface CampoDef { chave: string; rotulo: string; dica?: string; numerico?: boolean; opcoes?: { valor: string; rotulo: string }[]; padrao?: string }
 interface SegDef { nome: string; rotulo: string; dica?: string }
@@ -100,6 +101,7 @@ export default function Integracoes({ ctx }: { ctx: Contexto }) {
       <Abas abas={ABAS.map((a) => ({ id: a.id, rotulo: a.rotulo + pontos(a.itens) }))} ativa={aba} onMudar={setAba} />
       {aba === 'assistente' && <ConfigAssistenteCartao ctx={ctx} />}
       {aba === 'vitrine' && <VitrinePublicaCartao ctx={ctx} />}
+      {aba === 'instagram' && <AutomacaoDmCartao ctx={ctx} />}
       {dados && atual.itens.map((id) => {
         const i = dados.find((x) => x.integracao === id)
         return i ? <Cartao key={id} def={DEFS[id]} item={i} ctx={ctx} onMudou={recarregar} />
