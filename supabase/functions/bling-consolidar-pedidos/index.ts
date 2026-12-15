@@ -31,7 +31,7 @@ async function bling(token: string, caminho: string, init: RequestInit = {}) {
   return r
 }
 const erroBling = (r: { status: number; json: any; erroRede?: string }) =>
-  r.erroRede ?? `HTTP ${r.status}${r.json?.error?.description ? `: ${r.json.error.description}` : ''}${Array.isArray(r.json?.error?.fields) ? ' (' + r.json.error.fields.map((f: any) => f?.msg).filter(Boolean).join('; ') + ')' : ''}`
+  r.erroRede ?? `HTTP ${r.status}${r.status === 403 ? ' — sem permissão no Bling (escopo do aplicativo ou permissão do usuário que conectou)' : ''}${r.json?.error?.type ? ` [${r.json.error.type}]` : ''}${r.json?.error?.message ? `: ${r.json.error.message}` : ''}${r.json?.error?.description ? `: ${r.json.error.description}` : ''}${Array.isArray(r.json?.error?.fields) ? ' (' + r.json.error.fields.map((f: any) => f?.msg).filter(Boolean).join('; ') + ')' : ''}`
 
 async function lerPedido(token: string, id: number): Promise<Record<string, any>> {
   const r = await bling(token, `/pedidos/vendas/${id}`)
