@@ -22,6 +22,8 @@ export interface Consolidacao {
   conferido_em: string | null; aprovado_em: string | null; gravado_em: string | null
   origens: Origem[] | null
 }
+export interface ItemPedido { codigo: string | null; descricao: string | null; tamanho: string | null; quantidade: number; valor_unit: number; desconto: number; valor_total: number }
+export interface PedidoDetalhe extends Omit<PedidoBling, 'itens'> { tem_nota: boolean; observacoes: string | null; observacoes_internas: string | null; itens: ItemPedido[] | null }
 export interface Lote { lote: string; criado_em: string; clientes: number; pedidos: number; total: number; por_estado: Record<string, number> }
 export interface CfgConsolidacao { situacoes_origem: number[]; dias: number; situacao_agrupado_id: number | null; situacao_consolidado_id: number | null }
 export interface SituacaoBling { id: number; nome: string; herdada: number | null }
@@ -35,6 +37,8 @@ export const apiBlingConsolidar = {
   fila: (empresa: string, dias: number | null) => rpc<ClienteFila[]>('bling_agrupar_fila', { p_empresa: empresa, p_dias: dias }),
   simular: (empresa: string, contatos: number[] | null, dias: number | null) =>
     rpc<{ lote: string | null; clientes: number; pedidos: number }>('bling_consolidar_simular', { p_empresa: empresa, p_contatos: contatos, p_dias: dias }),
+  pedidosCliente: (empresa: string, contato: number, consolidacao: string | null) =>
+    rpc<PedidoDetalhe[]>('bling_agrupar_pedidos_cliente', { p_empresa: empresa, p_contato: contato, p_consolidacao: consolidacao }),
   lotes: (empresa: string) => rpc<Lote[]>('bling_consolidar_lotes', { p_empresa: empresa }),
   lote: (empresa: string, lote: string) => rpc<Consolidacao[]>('bling_consolidar_lote', { p_empresa: empresa, p_lote: lote }),
   aprovar: (empresa: string, lote: string, ids: string[] | null, limite: number | null) =>

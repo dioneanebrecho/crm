@@ -1,8 +1,8 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Contexto } from '../App'
-import { apiBlingConsolidar as api, ESTADO_CONS, type CfgConsolidacao, type Consolidacao, type SituacaoBling } from '../apiBlingConsolidar'
+import { apiBlingConsolidar as api, ESTADO_CONS, type CfgConsolidacao, type Consolidacao, type PedidoDetalhe, type SituacaoBling } from '../apiBlingConsolidar'
 import { brl } from '../apiVendas'
-import { useCarregar, Vazio } from '../ui'
+import { Abas, Modal, useCarregar, Vazio } from '../ui'
 
 // Pedidos do Bling → um pedido por cliente (0099a).
 // 1) Fila: clientes com mais de um pedido aguardando despacho (sem nota).
@@ -20,9 +20,10 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
   const [aviso, setAviso] = useState<string | null>(null)
   const [ocupado, setOcupado] = useState<string | null>(null)
   const [marcados, setMarcados] = useState<Set<number>>(new Set())
-  const [aberto, setAberto] = useState<number | null>(null)
+  const [aberto, setAberto] = useState<{ contato: number; nome: string; consolidacao: string | null } | null>(null)
   const [lote, setLote] = useState<string | null>(null)
   const [verCfg, setVerCfg] = useState(false)
+  const [vista, setVista] = useState<'fila' | 'simulacoes'>('fila')
 
   const cfg = useCarregar(() => api.cfg(ctx.empresa), [ctx.empresa, versao])
   const fila = useCarregar(() => api.fila(ctx.empresa, null), [ctx.empresa, versao])
@@ -38,8 +39,8 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
   const simular = (todos: boolean) => rodar('simular', async () => {
     const r = await api.simular(ctx.empresa, todos ? null : [...marcados], null)
     if (!r.lote) return 'Nenhum cliente com mais de um pedido nos selecionados.'
-    setLote(r.lote); setMarcados(new Set())
-    return `Simulação criada: ${r.clientes} cliente(s), ${r.pedidos} pedido(s). Nada foi gravado no Bling. Agora clique em "Conferir no Bling".`
+    setLote(r.lote); setMarcados(new Set()); setVista('simulacoes')
+    return `Simulação criada: ${r.clientes} cliente(s), ${r.pedidos} pedido(s). Nada foi gravado no Bling. Agora clique em "1. Conferir no Bling".`
   })
   // a Edge Function processa poucos clientes por chamada; repete até acabar
   const processar = (rotulo: string) => rodar(rotulo, async () => {
@@ -60,6 +61,7 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
   })
 
   const lista = itens.dados ?? []
+  const emAndamento = (lotes.dados ?? []).reduce((t, l) => t + Object.entries(l.por_estado ?? {}).filter(([k]) => !['descartado', 'concluido'].includes(k)).reduce((a, [, v]) => a + v, 0), 0)
   const conta = useMemo(() => lista.reduce<Record<string, number>>((a, x) => ({ ...a, [x.estado]: (a[x.estado] ?? 0) + 1 }), {}), [lista])
 
   return (
@@ -72,11 +74,16 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
       {aviso && <div className="aviso-caixa" role="status">{aviso}</div>}
 
       {gestor && <div className="acoes" style={{ margin: '8px 0' }}>
-        <button className="sec" onClick={() => setVerCfg(!verCfg)}>{verCfg ? 'Fechar configuração' : 'Configurar situações'}</button>
-        {!situacoesOk && <span className="mudo pequeno">Falta configurar as situações “Agrupado” e “Agrupado – a separar”: sem elas não dá para aprovar.</span>}
+        <button className="sec" onClick={() => setVerCfg(true)}>Configurar situações</button>
+        {!situacoesOk && <span className="mudo pequeno">Falta escolher <strong>e salvar</strong> as situações “Agrupado” e “Agrupado – a separar”: sem elas não dá para aprovar.</span>}
       </div>}
-      {verCfg && cfg.dados && <ConfigSituacoes ctx={ctx} cfg={cfg.dados} onSalvo={() => { setVerCfg(false); atualizar() }} />}
+      {verCfg && cfg.dados && <ConfigSituacoes ctx={ctx} cfg={cfg.dados} onFechar={() => setVerCfg(false)} onSalvo={() => { setVerCfg(false); setAviso('Configuração salva.'); atualizar() }} />}
 
+      <Abas<'fila' | 'simulacoes'> ativa={vista} onMudar={setVista} abas={[
+        { id: 'fila', rotulo: 'Clientes para juntar', contagem: fila.dados?.length },
+        { id: 'simulacoes', rotulo: 'Simulações e consolidados', contagem: emAndamento }]} />
+
+      {vista === 'fila' && <>
       <h3>Clientes com mais de um pedido aguardando despacho</h3>
       {fila.erro ? <div className="erro">{fila.erro}</div> : !fila.dados ? <p className="mudo">Carregando…</p>
         : fila.dados.length === 0 ? <Vazio titulo="Nada para juntar" texto="Nenhum cliente com mais de um pedido sem nota nas situações configuradas." />
@@ -88,21 +95,27 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
           </div>
           <div className="tabela-rolagem"><table>
             <thead><tr><th /><th>Cliente</th><th>Pedidos</th><th>Peças</th><th>Total</th><th>Período</th><th /></tr></thead>
-            <tbody>{fila.dados.map((c) => (<Fragment key={c.contato_bling_id}>
-              <tr>
+            <tbody>{fila.dados.map((c) => (
+              <tr key={c.contato_bling_id}>
                 <td><input type="checkbox" checked={marcados.has(c.contato_bling_id)} onChange={(e) => {
                   const s = new Set(marcados); if (e.target.checked) s.add(c.contato_bling_id); else s.delete(c.contato_bling_id); setMarcados(s) }} /></td>
                 <td>{c.contato ?? c.contato_bling_id}{(c.vendedores > 1 || c.lojas > 1) && <div className="mudo pequeno">vendedores/lojas diferentes: fica o do primeiro pedido</div>}</td>
                 <td>{c.pedidos}</td><td>{c.itens}</td><td>{brl(c.total)}</td><td>{dataBr(c.primeiro)} a {dataBr(c.ultimo)}</td>
-                <td><button className="link" onClick={() => setAberto(aberto === c.contato_bling_id ? null : c.contato_bling_id)}>{aberto === c.contato_bling_id ? 'ocultar' : 'ver pedidos'}</button></td>
-              </tr>
-              {aberto === c.contato_bling_id && <tr><td /><td colSpan={6} className="pequeno">
-                {c.lista.map((p) => <span key={p.bling_id} style={{ marginRight: 10 }}><a href={linkBling(p.bling_id)} target="_blank" rel="noopener noreferrer">#{p.numero}</a> {dataBr(p.data)} {brl(p.total)}</span>)}
-              </td></tr>}
-            </Fragment>))}</tbody></table></div>
+                <td><button className="link" onClick={() => setAberto({ contato: c.contato_bling_id, nome: c.contato ?? String(c.contato_bling_id), consolidacao: null })}>ver pedidos</button></td>
+              </tr>))}</tbody></table></div>
         </>}
 
-      <h3 style={{ marginTop: 18 }}>Simulações</h3>
+      </>}
+
+      {vista === 'simulacoes' && <>
+      {(!lotes.dados || lotes.dados.length === 0) && <Vazio titulo="Nenhuma simulação" texto="Na aba “Clientes para juntar”, marque clientes e clique em Simular (ou use “Simular este cliente” no modal de pedidos)." />}
+      {lote && <ol className="pequeno" style={{ display: 'flex', gap: 18, flexWrap: 'wrap', listStyle: 'none', padding: 0, margin: '6px 0' }}>
+        <li><strong>{conta.simulado ?? 0}</strong> simulado(s) → conferir</li>
+        <li><strong>{conta.conferido ?? 0}</strong> conferido(s) → aprovar</li>
+        <li><strong>{(conta.aprovado ?? 0) + (conta.criado ?? 0)}</strong> aprovado(s) → gravar</li>
+        <li><strong>{conta.concluido ?? 0}</strong> consolidado(s) no Bling</li>
+        {conta.erro ? <li className="erro"><strong>{conta.erro}</strong> com problema</li> : null}
+      </ol>}
       {lotes.dados && lotes.dados.length > 0 && <div className="acoes">
         <select value={lote ?? ''} onChange={(e) => setLote(e.target.value || null)}>
           {lotes.dados.map((l) => <option key={l.lote} value={l.lote}>{new Date(l.criado_em).toLocaleString('pt-BR')} · {l.clientes} cliente(s) · {l.pedidos} pedido(s)</option>)}
@@ -110,10 +123,10 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
         <span className="mudo pequeno">{Object.entries(conta).map(([k, v]) => `${v} ${ESTADO_CONS[k as keyof typeof ESTADO_CONS] ?? k}`).join(' · ')}</span>
       </div>}
       {lote && <div className="acoes" style={{ margin: '8px 0' }}>
-        {pode && <button disabled={!!ocupado || !conta.simulado} onClick={() => processar('conferir')} title="Relê os pedidos no Bling e confere totais. Não grava nada.">{ocupado === 'conferir' ? 'Conferindo…' : 'Conferir no Bling'}</button>}
-        {gestor && <button className="sec" disabled={!!ocupado || !conta.conferido || !situacoesOk} onClick={() => aprovar(null, 1)}>Aprovar piloto (1 cliente)</button>}
-        {gestor && <button className="sec" disabled={!!ocupado || !conta.conferido || !situacoesOk} onClick={() => aprovar(null, null)}>Aprovar todos os conferidos</button>}
-        {gestor && <button disabled={!!ocupado || !(conta.aprovado || conta.criado)} onClick={() => processar('gravar')} title="Cria o consolidado no Bling e põe os originais em Agrupado.">{ocupado === 'gravar' ? 'Gravando…' : 'Gravar no Bling'}</button>}
+        {pode && <button disabled={!!ocupado || !conta.simulado} onClick={() => processar('conferir')} title="Relê os pedidos no Bling e confere totais. Não grava nada.">{ocupado === 'conferir' ? 'Conferindo…' : '1. Conferir no Bling'}</button>}
+        {gestor && <button className="sec" disabled={!!ocupado || !conta.conferido || !situacoesOk} onClick={() => aprovar(null, 1)}>2. Aprovar piloto (1 cliente)</button>}
+        {gestor && <button className="sec" disabled={!!ocupado || !conta.conferido || !situacoesOk} onClick={() => aprovar(null, null)}>2. Aprovar todos os conferidos</button>}
+        {gestor && <button disabled={!!ocupado || !(conta.aprovado || conta.criado)} onClick={() => processar('gravar')} title="Cria o consolidado no Bling e põe os originais em Agrupado.">{ocupado === 'gravar' ? 'Gravando…' : '3. Gravar no Bling'}</button>}
         {pode && <button className="sec" disabled={!!ocupado} onClick={() => rodar('descartar', async () => { await api.descartar(ctx.empresa, lote); return 'Simulação descartada.' })}>Descartar</button>}
       </div>}
       {itens.erro && <div className="erro">{itens.erro}</div>}
@@ -131,51 +144,180 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
             <span key={o.bling_id} style={{ marginRight: 8 }} title={o.erro ?? ''}>
               <a href={linkBling(o.bling_id)} target="_blank" rel="noopener noreferrer">#{o.numero}</a>{o.estado === 'agrupado' ? ' ✓' : o.estado === 'erro' ? ' ⚠' : ''}
             </span>))}</div>
+          <div><button className="link pequeno" onClick={() => setAberto({ contato: x.contato_bling_id, nome: x.contato ?? String(x.contato_bling_id), consolidacao: x.id })}>ver pedidos, itens e observações</button></div>
           {x.erro && <div className="erro pequeno">{x.erro}</div>}
           {(x.diferencas?.alertas ?? []).length > 0 && <ul className="pequeno mudo">{x.diferencas!.alertas!.map((a) => <li key={a}>{a}</li>)}</ul>}
           {x.itens_previstos && <details className="pequeno"><summary>Itens do consolidado ({x.itens_previstos.length})</summary>
             <ul>{x.itens_previstos.map((i, k) => <li key={k}>{i.codigo} · {i.descricao} · {i.quantidade} × {brl(i.valor)}{i.desconto ? ` (−${i.desconto}%)` : ''}</li>)}</ul></details>}
           {gestor && x.estado === 'conferido' && situacoesOk && <div className="acoes"><button className="sec" disabled={!!ocupado} onClick={() => aprovar([x.id], null)}>Aprovar este cliente</button></div>}
         </article>))}</div>
+      </>}
+      {aberto && <PedidosModal ctx={ctx} contato={aberto.contato} nome={aberto.nome} consolidacao={aberto.consolidacao} onFechar={() => setAberto(null)}
+        onSimular={pode && !aberto.consolidacao ? () => { const c = aberto.contato; setAberto(null); rodar('simular', async () => {
+          const r = await api.simular(ctx.empresa, [c], null)
+          if (!r.lote) return 'Esse cliente não tem mais de um pedido aguardando despacho.'
+          setLote(r.lote); setVista('simulacoes'); return `Simulação criada: ${r.pedidos} pedido(s). Agora clique em "1. Conferir no Bling".`
+        }) } : undefined} />}
     </div>
   )
 }
 
-function ConfigSituacoes({ ctx, cfg, onSalvo }: { ctx: Contexto; cfg: CfgConsolidacao; onSalvo: () => void }) {
+// nomes das situações do Bling (lidos uma vez por sessão; sem a função publicada, mostra o número)
+let cacheSituacoes: Promise<Record<number, string>> | null = null
+function useSituacoes(empresa: string) {
+  const [m, setM] = useState<Record<number, string>>({ 9: 'Atendido', 6: 'Em aberto', 15: 'Em andamento' })
+  useEffect(() => {
+    cacheSituacoes ??= api.situacoes(empresa).then((r) => Object.fromEntries(r.situacoes.map((s) => [Number(s.id), s.nome]))).catch(() => ({}))
+    cacheSituacoes.then((x) => setM((a) => ({ ...a, ...x })))
+  }, [empresa])
+  return m
+}
+
+function PedidosModal({ ctx, contato, nome, consolidacao, onFechar, onSimular }: {
+  ctx: Contexto; contato: number; nome: string; consolidacao: string | null; onFechar: () => void; onSimular?: () => void
+}) {
+  const ped = useCarregar(() => api.pedidosCliente(ctx.empresa, contato, consolidacao), [ctx.empresa, contato, consolidacao])
+  const sit = useSituacoes(ctx.empresa)
+  const [busca, setBusca] = useState('')
+  const lista: PedidoDetalhe[] = (ped.dados ?? []).filter((p) => {
+    if (!busca.trim()) return true
+    const q = busca.trim().toLowerCase()
+    return String(p.numero).includes(q) || (p.observacoes ?? '').toLowerCase().includes(q)
+      || (p.itens ?? []).some((i) => `${i.codigo ?? ''} ${i.descricao ?? ''}`.toLowerCase().includes(q))
+  })
+  const pecas = lista.reduce((s, p) => s + (p.itens ?? []).reduce((t, i) => t + Number(i.quantidade ?? 0), 0), 0)
+  const total = lista.reduce((s, p) => s + Number(p.total ?? 0), 0)
+  return (
+    <Modal titulo={`Pedidos · ${nome}`} onFechar={onFechar} larga>
+      <div className="acoes" style={{ marginBottom: 8 }}>
+        <input type="search" placeholder="Buscar por nº, código, peça ou observação" value={busca} onChange={(e) => setBusca(e.target.value)} style={{ flex: 1, minWidth: 260 }} />
+        <span className="mudo pequeno">{lista.length} pedido(s) · {pecas} peça(s) · {brl(total)}</span>
+        {onSimular && <button onClick={onSimular}>Simular este cliente</button>}
+      </div>
+      {ped.erro ? <div className="erro">{ped.erro}</div> : !ped.dados ? <p className="mudo">Carregando…</p>
+        : lista.length === 0 ? <Vazio titulo="Nenhum pedido" texto="Nada encontrado para este cliente." />
+        : <div className="tabela-rolagem" style={{ maxHeight: '65vh' }}><table className="tabela-pedidos-bling">
+            <thead><tr><th>Pedido</th><th>Data</th><th>Situação</th><th>Código</th><th>Peça</th><th>Tam.</th><th style={{ textAlign: 'right' }}>Valor</th><th>Observação</th></tr></thead>
+            <tbody>{lista.flatMap((p) => {
+              const itens = p.itens?.length ? p.itens : [null]
+              return itens.map((i, k) => (
+                <tr key={`${p.bling_id}-${k}`} style={k === 0 ? { borderTop: '2px solid var(--borda, #ddd)' } : undefined}>
+                  {k === 0 && <>
+                    <td rowSpan={itens.length}><a href={linkBling(p.bling_id)} target="_blank" rel="noopener noreferrer">#{p.numero}</a>
+                      {p.tem_nota && <div className="mudo pequeno">já tem nota</div>}</td>
+                    <td rowSpan={itens.length}>{dataBr(p.data)}</td>
+                    <td rowSpan={itens.length} className="pequeno">{sit[p.situacao_id] ?? p.situacao_id}</td>
+                  </>}
+                  <td className="pequeno">{i?.codigo ?? '—'}</td>
+                  <td>{i ? i.descricao?.replace(/\s*tam:\s*\S+\s*$/i, '') : <span className="mudo">itens ainda não lidos do Bling</span>}{i && Number(i.quantidade) !== 1 && <span className="mudo"> × {i.quantidade}</span>}</td>
+                  <td>{i?.tamanho ?? '—'}</td>
+                  <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{i ? brl(Number(i.valor_total)) : brl(p.total)}{i && Number(i.desconto) > 0 && <div className="mudo pequeno">−{i.desconto}%</div>}</td>
+                  {k === 0 && <td rowSpan={itens.length} className="pequeno" style={{ whiteSpace: 'pre-line', minWidth: 140 }}>{p.observacoes ?? <span className="mudo">—</span>}</td>}
+                </tr>))
+            })}</tbody></table></div>}
+    </Modal>
+  )
+}
+
+// agrupa situações repetitivas ("LIVE CAIXA 1..45", "PRATELEIRA 1..13") para não virar uma parede de caixas
+function grupoDe(nome: string) { const m = nome.trim().match(/^(.*?)\s*\d+$/); return m && m[1] ? m[1].toUpperCase() : null }
+
+function ConfigSituacoes({ ctx, cfg, onSalvo, onFechar }: { ctx: Contexto; cfg: CfgConsolidacao; onSalvo: () => void; onFechar: () => void }) {
   const [sits, setSits] = useState<SituacaoBling[] | null>(null)
   const [erro, setErro] = useState<string | null>(null)
-  const [origem, setOrigem] = useState<number[]>(cfg.situacoes_origem)
+  const [origem, setOrigem] = useState<number[]>(cfg.situacoes_origem.map(Number))
   const [agrupado, setAgrupado] = useState<string>(cfg.situacao_agrupado_id ? String(cfg.situacao_agrupado_id) : '')
   const [consolidado, setConsolidado] = useState<string>(cfg.situacao_consolidado_id ? String(cfg.situacao_consolidado_id) : '')
   const [dias, setDias] = useState(cfg.dias)
+  const [busca, setBusca] = useState('')
+  const [abertos, setAbertos] = useState<Set<string>>(new Set())
+  const [salvando, setSalvando] = useState(false)
   useEffect(() => { api.situacoes(ctx.empresa).then((r) => setSits(r.situacoes)).catch((e) => setErro((e as Error).message)) }, [ctx.empresa])
   const nome = (id: number) => sits?.find((s) => Number(s.id) === Number(id))?.nome ?? String(id)
+  const alterado = String(cfg.situacao_agrupado_id ?? '') !== agrupado || String(cfg.situacao_consolidado_id ?? '') !== consolidado
+    || dias !== cfg.dias || [...origem].sort().join() !== cfg.situacoes_origem.map(Number).sort().join()
+  const alternar = (id: number, sim: boolean) => setOrigem((o) => sim ? [...new Set([...o, id])] : o.filter((x) => x !== id))
+
+  // situações escolhidas como "Agrupado" não podem contar como aguardando despacho
+  const candidatas = (sits ?? []).filter((s) => String(s.id) !== agrupado && String(s.id) !== consolidado)
+  const q = busca.trim().toLowerCase()
+  const filtradas = candidatas.filter((s) => !q || s.nome.toLowerCase().includes(q) || String(s.id).includes(q))
+  const contagem = new Map<string, number>()
+  for (const s of candidatas) { const g = grupoDe(s.nome); if (g) contagem.set(g, (contagem.get(g) ?? 0) + 1) }
+  const blocos: { grupo: string | null; itens: SituacaoBling[] }[] = []
+  for (const s of filtradas) {
+    const g = grupoDe(s.nome)
+    const chave = g && (contagem.get(g) ?? 0) >= 3 ? g : null
+    const b = chave ? blocos.find((x) => x.grupo === chave) : undefined
+    if (b) b.itens.push(s); else blocos.push({ grupo: chave, itens: [s] })
+  }
+
   async function salvar() {
     setErro(null)
-    if (agrupado && agrupado === consolidado) { setErro('As duas situações precisam ser diferentes.'); return }
+    if (!agrupado || !consolidado) { setErro('Escolha as duas situações.'); return }
+    if (agrupado === consolidado) { setErro('As duas situações precisam ser diferentes.'); return }
+    if (origem.length === 0) { setErro('Marque pelo menos uma situação de "aguardando despacho".'); return }
+    setSalvando(true)
     try {
-      await api.salvarCfg(ctx.empresa, { situacoes_origem: origem, dias, situacao_agrupado_id: agrupado ? Number(agrupado) : null, situacao_consolidado_id: consolidado ? Number(consolidado) : null })
+      await api.salvarCfg(ctx.empresa, { situacoes_origem: origem.filter((x) => String(x) !== agrupado && String(x) !== consolidado), dias,
+        situacao_agrupado_id: Number(agrupado), situacao_consolidado_id: Number(consolidado) })
       onSalvo()
-    } catch (e) { setErro((e as Error).message) }
+    } catch (e) { setErro((e as Error).message) } finally { setSalvando(false) }
   }
+  const opcoes = (sits ?? []).map((s) => <option key={s.id} value={s.id}>{s.nome} ({s.id})</option>)
+
   return (
-    <div className="painel" style={{ padding: 12, marginBottom: 12 }}>
+    <Modal titulo="Configurar a consolidação" onFechar={onFechar} larga>
       {erro && <div className="erro">{erro}</div>}
       {!sits && !erro && <p className="mudo">Lendo as situações no Bling…</p>}
-      <p className="pequeno">Crie no Bling (Vendas → Pedidos → situações) duas situações novas e escolha aqui:
-        <br />• <strong>Agrupado</strong>: vai nos pedidos originais. Não deve gerar nota nem aparecer na separação.
-        <br />• <strong>Agrupado – a separar</strong>: vai no pedido consolidado. Precisa aparecer na separação/checkout.</p>
-      <label className="pequeno">Situação dos originais (“Agrupado”)
-        <select value={agrupado} onChange={(e) => setAgrupado(e.target.value)}><option value="">—</option>{(sits ?? []).map((s) => <option key={s.id} value={s.id}>{s.nome} ({s.id})</option>)}</select></label>
-      <label className="pequeno" style={{ marginLeft: 12 }}>Situação do consolidado (“Agrupado – a separar”)
-        <select value={consolidado} onChange={(e) => setConsolidado(e.target.value)}><option value="">—</option>{(sits ?? []).map((s) => <option key={s.id} value={s.id}>{s.nome} ({s.id})</option>)}</select></label>
-      <div className="pequeno" style={{ marginTop: 8 }}>Situações que contam como “aguardando despacho”:
-        {(sits ?? origem.map((id) => ({ id, nome: String(id), herdada: null }))).map((s) => (
-          <label key={s.id} style={{ marginLeft: 10 }}><input type="checkbox" checked={origem.includes(Number(s.id))}
-            onChange={(e) => setOrigem(e.target.checked ? [...origem, Number(s.id)] : origem.filter((x) => x !== Number(s.id)))} /> {nome(s.id)}</label>))}
+      <h4 style={{ margin: '4px 0' }}>1. Situações novas</h4>
+      <p className="pequeno mudo" style={{ marginTop: 0 }}>“Agrupado” vai nos pedidos originais (não gera nota nem entra na separação). “Agrupado – a separar” vai no consolidado (precisa aparecer na separação/checkout).</p>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12 }}>
+        <label className="pequeno">Originais (“Agrupado”)<select value={agrupado} onChange={(e) => { setAgrupado(e.target.value); alternar(Number(e.target.value), false) }} style={{ width: '100%' }}><option value="">— escolha —</option>{opcoes}</select></label>
+        <label className="pequeno">Consolidado (“Agrupado – a separar”)<select value={consolidado} onChange={(e) => { setConsolidado(e.target.value); alternar(Number(e.target.value), false) }} style={{ width: '100%' }}><option value="">— escolha —</option>{opcoes}</select></label>
       </div>
-      <label className="pequeno">Período (dias) <input type="number" min={1} max={365} value={dias} onChange={(e) => setDias(Number(e.target.value) || 30)} style={{ width: 70 }} /></label>
-      <div className="acoes" style={{ marginTop: 8 }}><button onClick={salvar}>Salvar</button></div>
-    </div>
+
+      <h4 style={{ margin: '14px 0 4px' }}>2. O que conta como “aguardando despacho” <span className="mudo pequeno">({origem.length} marcada{origem.length === 1 ? '' : 's'})</span></h4>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+        {origem.length === 0 && <span className="mudo pequeno">Nenhuma marcada.</span>}
+        {origem.map((id) => <span key={id} className="selo selo-disponivel" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          {nome(id)}<button type="button" className="link" aria-label={`Remover ${nome(id)}`} onClick={() => alternar(id, false)}>×</button></span>)}
+      </div>
+      <input type="search" placeholder="Buscar situação" value={busca} onChange={(e) => setBusca(e.target.value)} style={{ width: '100%', marginBottom: 8 }} />
+      <div style={{ maxHeight: '38vh', overflow: 'auto', border: '1px solid var(--borda, #ddd)', borderRadius: 8, padding: 8 }}>
+        {blocos.map((b) => b.grupo === null
+          ? <div key={b.itens[0].id} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '2px 12px' }}>
+              {b.itens.map((s) => <Caixa key={s.id} s={s} marcada={origem.includes(Number(s.id))} onMudar={alternar} />)}</div>
+          : (() => {
+              const marcadas = b.itens.filter((s) => origem.includes(Number(s.id))).length
+              const aberto = abertos.has(b.grupo!) || !!q
+              return <div key={b.grupo} style={{ margin: '6px 0' }}>
+                <div className="acoes" style={{ gap: 8 }}>
+                  <button type="button" className="link" onClick={() => setAbertos((a) => { const n = new Set(a); if (n.has(b.grupo!)) n.delete(b.grupo!); else n.add(b.grupo!); return n })}>
+                    {aberto ? '▾' : '▸'} {b.grupo} ({b.itens.length}){marcadas ? ` · ${marcadas} marcada(s)` : ''}</button>
+                  <button type="button" className="link pequeno" onClick={() => b.itens.forEach((s) => alternar(Number(s.id), true))}>marcar todas</button>
+                  <button type="button" className="link pequeno" onClick={() => b.itens.forEach((s) => alternar(Number(s.id), false))}>desmarcar</button>
+                </div>
+                {aberto && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: '2px 12px', paddingLeft: 16 }}>
+                  {b.itens.map((s) => <Caixa key={s.id} s={s} marcada={origem.includes(Number(s.id))} onMudar={alternar} />)}</div>}
+              </div>
+            })())}
+        {sits && filtradas.length === 0 && <p className="mudo pequeno">Nenhuma situação com “{busca}”.</p>}
+      </div>
+
+      <div className="acoes" style={{ marginTop: 12, justifyContent: 'space-between' }}>
+        <label className="pequeno">Pedidos dos últimos <input type="number" min={1} max={365} value={dias} onChange={(e) => setDias(Number(e.target.value) || 30)} style={{ width: 70 }} /> dias</label>
+        <div className="acoes">
+          {alterado && <span className="mudo pequeno">Alterações não salvas</span>}
+          <button type="button" className="sec" onClick={onFechar}>Cancelar</button>
+          <button type="button" disabled={salvando || !alterado} onClick={salvar}>{salvando ? 'Salvando…' : 'Salvar'}</button>
+        </div>
+      </div>
+    </Modal>
   )
+}
+
+function Caixa({ s, marcada, onMudar }: { s: SituacaoBling; marcada: boolean; onMudar: (id: number, sim: boolean) => void }) {
+  return <label className="pequeno" style={{ display: 'flex', gap: 6, alignItems: 'center', padding: '2px 0' }}>
+    <input type="checkbox" checked={marcada} onChange={(e) => onMudar(Number(s.id), e.target.checked)} /> {s.nome}</label>
 }
