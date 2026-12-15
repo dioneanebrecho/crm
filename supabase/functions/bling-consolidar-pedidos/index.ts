@@ -177,7 +177,7 @@ async function gravar(svc: Svc, token: string, cfg: Cfg, t: Tarefa) {
   const agrupados = new Set(t.origens.filter((o) => o.estado === 'agrupado').map((o) => o.bling_id))
   const n = t.origens.length
   // passos: (sem consolidado) backup n + estoque 1 + agrupar n + estornar n + saldo 1 + criar 1 + situação 1; (com) agrupar pendentes; + releitura 1
-  const total = novoId ? n - agrupados.size + 1 : 3 * n + 5
+  const total = novoId ? n - agrupados.size + 1 : 3 * n + 6
   let feito = 0
   const passo = () => progresso(svc, t.id, 'gravar', ++feito, total)
   await progresso(svc, t.id, 'gravar', 0, total)
@@ -240,6 +240,10 @@ async function gravar(svc: Svc, token: string, cfg: Cfg, t: Tarefa) {
       throw new Error(`${(e as Error).message}. ${falhas.length ? 'NÃO DESFEITO: ' + falhas.join('; ') + ' (aprove de novo para retomar)' : 'Estoque e situação dos originais restaurados.'}`)
     }
     await svc.rpc('svc_bling_consolidar_registrar', { p_id: t.id, p_estado: 'criado', p_dados: { pedido_novo_id: novoId, estoque_antes: antes }, p_erro: null })
+    await passo()
+    // o POST não lança estoque (piloto CELIA, 15/12: peças ficaram 0→1); lança no consolidado o que foi estornado dos originais
+    const l = await bling(token, `/pedidos/vendas/${novoId}/lancar-estoque`, { method: 'POST' })
+    if (!l.ok) throw new Error(`consolidado ${novoId} criado, mas o Bling não lançou o estoque dele (${erroBling(l)}); lance o estoque do pedido no Bling`)
     await passo()
     const sitNovo = situacaoHerdada(t, cfg)
     if (sitNovo) {
