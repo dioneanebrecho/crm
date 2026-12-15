@@ -23,7 +23,7 @@ export interface Consolidacao {
   origens: Origem[] | null
 }
 export interface ItemPedido { codigo: string | null; descricao: string | null; tamanho: string | null; quantidade: number; valor_unit: number; desconto: number; valor_total: number }
-export interface PedidoDetalhe extends Omit<PedidoBling, 'itens'> { tem_nota: boolean; observacoes: string | null; observacoes_internas: string | null; itens: ItemPedido[] | null }
+export interface PedidoDetalhe extends Omit<PedidoBling, 'itens'> { tem_nota: boolean; origem_estado: string | null; problema: string | null; observacoes: string | null; observacoes_internas: string | null; itens: ItemPedido[] | null }
 export interface Lote { lote: string; criado_em: string; clientes: number; pedidos: number; total: number; por_estado: Record<string, number> }
 export interface CfgConsolidacao { situacoes_origem: number[]; dias: number; situacao_agrupado_id: number | null; situacao_consolidado_id: number | null }
 export interface SituacaoBling { id: number; nome: string; herdada: number | null }
@@ -39,6 +39,8 @@ export const apiBlingConsolidar = {
     rpc<{ lote: string | null; clientes: number; pedidos: number }>('bling_consolidar_simular', { p_empresa: empresa, p_contatos: contatos, p_dias: dias }),
   pedidosCliente: (empresa: string, contato: number, consolidacao: string | null) =>
     rpc<PedidoDetalhe[]>('bling_agrupar_pedidos_cliente', { p_empresa: empresa, p_contato: contato, p_consolidacao: consolidacao }),
+  removerOrigens: (empresa: string, consolidacao: string, blingIds: number[] | null) =>
+    rpc<{ tirados: number; restam: number; descartada: boolean }>('bling_consolidar_remover_origens', { p_empresa: empresa, p_consolidacao: consolidacao, p_bling_ids: blingIds }),
   lotes: (empresa: string) => rpc<Lote[]>('bling_consolidar_lotes', { p_empresa: empresa }),
   lote: (empresa: string, lote: string) => rpc<Consolidacao[]>('bling_consolidar_lote', { p_empresa: empresa, p_lote: lote }),
   aprovar: (empresa: string, lote: string, ids: string[] | null, limite: number | null) =>

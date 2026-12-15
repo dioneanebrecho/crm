@@ -21,6 +21,7 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
   const [ocupado, setOcupado] = useState<string | null>(null)
   const [marcados, setMarcados] = useState<Set<number>>(new Set())
   const [aberto, setAberto] = useState<{ contato: number; nome: string; consolidacao: string | null } | null>(null)
+  const [modo, setModo] = useState<'tabela' | 'cards'>('tabela')
   const [lote, setLote] = useState<string | null>(null)
   const [verCfg, setVerCfg] = useState(false)
   const [vista, setVista] = useState<'fila' | 'simulacoes'>('fila')
@@ -121,6 +122,10 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
           {lotes.dados.map((l) => <option key={l.lote} value={l.lote}>{new Date(l.criado_em).toLocaleString('pt-BR')} · {l.clientes} cliente(s) · {l.pedidos} pedido(s)</option>)}
         </select>
         <span className="mudo pequeno">{Object.entries(conta).map(([k, v]) => `${v} ${ESTADO_CONS[k as keyof typeof ESTADO_CONS] ?? k}`).join(' · ')}</span>
+        <span style={{ marginLeft: 'auto' }} role="group" aria-label="Visualização">
+          <button type="button" className={modo === 'tabela' ? '' : 'sec'} aria-pressed={modo === 'tabela'} onClick={() => setModo('tabela')}>Tabela</button>
+          <button type="button" className={modo === 'cards' ? '' : 'sec'} aria-pressed={modo === 'cards'} onClick={() => setModo('cards')} style={{ marginLeft: 4 }}>Cards</button>
+        </span>
       </div>}
       {lote && <div className="acoes" style={{ margin: '8px 0' }}>
         {pode && <button disabled={!!ocupado || !conta.simulado} onClick={() => processar('conferir')} title="Relê os pedidos no Bling e confere totais. Não grava nada.">{ocupado === 'conferir' ? 'Conferindo…' : '1. Conferir no Bling'}</button>}
@@ -130,7 +135,22 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
         {pode && <button className="sec" disabled={!!ocupado} onClick={() => rodar('descartar', async () => { await api.descartar(ctx.empresa, lote); return 'Simulação descartada.' })}>Descartar</button>}
       </div>}
       {itens.erro && <div className="erro">{itens.erro}</div>}
-      <div className="lista-envios">{lista.filter((x) => x.estado !== 'descartado').map((x) => (
+      {modo === 'tabela' && lista.some((x) => x.estado !== 'descartado') && <div className="tabela-rolagem"><table>
+        <thead><tr><th>Cliente</th><th>Pedidos</th><th>Peças</th><th>Total</th><th>Status</th><th>Problemas</th><th>Pedido no Bling</th><th /></tr></thead>
+        <tbody>{lista.filter((x) => x.estado !== 'descartado').map((x) => {
+          const probs = x.erro ?? (x.diferencas?.problemas ?? []).join('; ')
+          return <tr key={x.id} onClick={() => setAberto({ contato: x.contato_bling_id, nome: x.contato ?? String(x.contato_bling_id), consolidacao: x.id })} style={{ cursor: 'pointer' }} title="Clique para ver os pedidos">
+            <td><strong>{x.contato ?? x.contato_bling_id}</strong></td>
+            <td>{(x.origens ?? []).filter((o) => o.estado !== 'descartado').length}</td>
+            <td>{x.itens_origem}</td>
+            <td style={{ whiteSpace: 'nowrap' }}>{brl(x.total_origem)}{x.total_novo != null && Math.abs(x.total_novo - x.total_origem) > 0.02 && <div className="erro pequeno">consolidado {brl(x.total_novo)}</div>}</td>
+            <td><span className={`selo selo-${SELO[x.estado] ?? 'reservada'}`}>{ESTADO_CONS[x.estado]}</span></td>
+            <td className="pequeno" style={{ maxWidth: 360 }}>{probs ? <span className="erro">{probs}</span> : (x.diferencas?.alertas ?? []).length ? <span className="mudo">{x.diferencas!.alertas!.length} aviso(s)</span> : <span className="mudo">—</span>}</td>
+            <td>{x.pedido_novo_id ? <a href={linkBling(x.pedido_novo_id)} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>#{x.pedido_novo_numero ?? x.pedido_novo_id}</a> : <span className="mudo">—</span>}</td>
+            <td><button className="link" onClick={(e) => { e.stopPropagation(); setAberto({ contato: x.contato_bling_id, nome: x.contato ?? String(x.contato_bling_id), consolidacao: x.id }) }}>detalhar</button></td>
+          </tr>
+        })}</tbody></table></div>}
+      {modo === 'cards' && <div className="lista-envios">{lista.filter((x) => x.estado !== 'descartado').map((x) => (
         <article key={x.id} className="painel envio">
           <div className="envio-topo">
             <strong>{x.contato ?? x.contato_bling_id}</strong>
@@ -140,8 +160,8 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
             {x.total_novo != null && <> → consolidado {x.itens_novo} peça(s) · {brl(x.total_novo)}{Math.abs((x.total_novo ?? 0) - x.total_origem) > 0.02 && <strong> (não bate)</strong>}</>}</div>
           <div className="mudo pequeno">Vendedor {x.vendedor_id ?? '—'} · Loja {x.loja_id || 'sem loja'}</div>
           {x.pedido_novo_id && <div className="pequeno">Pedido consolidado: <a href={linkBling(x.pedido_novo_id)} target="_blank" rel="noopener noreferrer">#{x.pedido_novo_numero ?? x.pedido_novo_id}</a></div>}
-          <div className="pequeno" style={{ marginTop: 4 }}>{(x.origens ?? []).map((o) => (
-            <span key={o.bling_id} style={{ marginRight: 8 }} title={o.erro ?? ''}>
+          <div className="pequeno" style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: '2px 8px', maxHeight: 72, overflow: 'auto' }}>{(x.origens ?? []).filter((o) => o.estado !== 'descartado').map((o) => (
+            <span key={o.bling_id} title={o.erro ?? ''}>
               <a href={linkBling(o.bling_id)} target="_blank" rel="noopener noreferrer">#{o.numero}</a>{o.estado === 'agrupado' ? ' ✓' : o.estado === 'erro' ? ' ⚠' : ''}
             </span>))}</div>
           <div><button className="link pequeno" onClick={() => setAberto({ contato: x.contato_bling_id, nome: x.contato ?? String(x.contato_bling_id), consolidacao: x.id })}>ver pedidos, itens e observações</button></div>
@@ -150,9 +170,11 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
           {x.itens_previstos && <details className="pequeno"><summary>Itens do consolidado ({x.itens_previstos.length})</summary>
             <ul>{x.itens_previstos.map((i, k) => <li key={k}>{i.codigo} · {i.descricao} · {i.quantidade} × {brl(i.valor)}{i.desconto ? ` (−${i.desconto}%)` : ''}</li>)}</ul></details>}
           {gestor && x.estado === 'conferido' && situacoesOk && <div className="acoes"><button className="sec" disabled={!!ocupado} onClick={() => aprovar([x.id], null)}>Aprovar este cliente</button></div>}
-        </article>))}</div>
+        </article>))}</div>}
       </>}
       {aberto && <PedidosModal ctx={ctx} contato={aberto.contato} nome={aberto.nome} consolidacao={aberto.consolidacao} onFechar={() => setAberto(null)}
+        cons={aberto.consolidacao ? lista.find((x) => x.id === aberto.consolidacao) ?? null : null} pode={pode} podeAprovar={gestor && situacoesOk}
+        onMudou={atualizar} onAvisar={setAviso} onAprovar={(id) => { setAberto(null); aprovar([id], null) }}
         onSimular={pode && !aberto.consolidacao ? () => { const c = aberto.contato; setAberto(null); rodar('simular', async () => {
           const r = await api.simular(ctx.empresa, [c], null)
           if (!r.lote) return 'Esse cliente não tem mais de um pedido aguardando despacho.'
@@ -173,13 +195,21 @@ function useSituacoes(empresa: string) {
   return m
 }
 
-function PedidosModal({ ctx, contato, nome, consolidacao, onFechar, onSimular }: {
+function PedidosModal({ ctx, contato, nome, consolidacao, onFechar, onSimular, cons = null, pode = false, podeAprovar = false, onMudou, onAvisar, onAprovar }: {
   ctx: Contexto; contato: number; nome: string; consolidacao: string | null; onFechar: () => void; onSimular?: () => void
+  cons?: Consolidacao | null; pode?: boolean; podeAprovar?: boolean; onMudou?: () => void; onAvisar?: (m: string) => void; onAprovar?: (id: string) => void
 }) {
-  const ped = useCarregar(() => api.pedidosCliente(ctx.empresa, contato, consolidacao), [ctx.empresa, contato, consolidacao])
+  const [versao, setVersao] = useState(0)
+  const ped = useCarregar(() => api.pedidosCliente(ctx.empresa, contato, consolidacao), [ctx.empresa, contato, consolidacao, versao])
   const sit = useSituacoes(ctx.empresa)
   const [busca, setBusca] = useState('')
-  const lista: PedidoDetalhe[] = (ped.dados ?? []).filter((p) => {
+  const [sel, setSel] = useState<Set<number>>(new Set())
+  const [ocupado, setOcupado] = useState(false)
+  const [erro, setErro] = useState<string | null>(null)
+  const editavel = !!cons && pode && ['simulado', 'conferido', 'erro'].includes(cons.estado) && !cons.pedido_novo_id
+  const todos = ped.dados ?? []
+  const comProblema = todos.filter((p) => p.problema || p.tem_nota)
+  const lista: PedidoDetalhe[] = todos.filter((p) => {
     if (!busca.trim()) return true
     const q = busca.trim().toLowerCase()
     return String(p.numero).includes(q) || (p.observacoes ?? '').toLowerCase().includes(q)
@@ -187,24 +217,59 @@ function PedidosModal({ ctx, contato, nome, consolidacao, onFechar, onSimular }:
   })
   const pecas = lista.reduce((s, p) => s + (p.itens ?? []).reduce((t, i) => t + Number(i.quantidade ?? 0), 0), 0)
   const total = lista.reduce((s, p) => s + Number(p.total ?? 0), 0)
+
+  async function tirar(ids: number[] | null) {
+    if (!cons) return
+    setErro(null); setOcupado(true)
+    try {
+      const r = await api.removerOrigens(ctx.empresa, cons.id, ids)
+      setSel(new Set()); setVersao((v) => v + 1); onMudou?.()
+      const m = r.descartada ? `${r.tirados} pedido(s) retirado(s). Sobrou menos de 2 pedidos, então a simulação foi descartada.`
+        : `${r.tirados} pedido(s) retirado(s). Ficaram ${r.restam}. A simulação voltou para “Simulado”: clique em “1. Conferir no Bling” de novo.`
+      onAvisar?.(m)
+      if (r.descartada) onFechar()
+    } catch (e) { setErro((e as Error).message) } finally { setOcupado(false) }
+  }
+
   return (
     <Modal titulo={`Pedidos · ${nome}`} onFechar={onFechar} larga>
+      {cons && <div className="pequeno" style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'center', marginBottom: 8 }}>
+        <span className={`selo selo-${SELO[cons.estado] ?? 'reservada'}`}>{ESTADO_CONS[cons.estado]}</span>
+        <span>{cons.itens_origem} peça(s) · {brl(cons.total_origem)}</span>
+        {cons.total_novo != null && <span>consolidado {cons.itens_novo} peça(s) · {brl(cons.total_novo)}</span>}
+        <span className="mudo">Vendedor {cons.vendedor_id ?? '—'} · Loja {cons.loja_id || 'sem loja'}</span>
+        {cons.pedido_novo_id && <span>Pedido consolidado: <a href={linkBling(cons.pedido_novo_id)} target="_blank" rel="noopener noreferrer">#{cons.pedido_novo_numero ?? cons.pedido_novo_id}</a></span>}
+      </div>}
+      {cons?.erro && <div className="erro pequeno">{cons.erro}</div>}
+      {erro && <div className="erro pequeno">{erro}</div>}
+      {editavel && comProblema.length > 0 && <div className="aviso-caixa pequeno" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <span><strong>{comProblema.length}</strong> pedido(s) com problema ({comProblema.map((p) => `#${p.numero}`).join(', ')}).</span>
+        <button disabled={ocupado} onClick={() => tirar(null)}>Tirar os com problema e simular de novo</button>
+      </div>}
+      {(cons?.diferencas?.alertas ?? []).length > 0 && <details className="pequeno mudo" style={{ marginBottom: 6 }}><summary>{cons!.diferencas!.alertas!.length} aviso(s) da conferência</summary>
+        <ul>{cons!.diferencas!.alertas!.map((a) => <li key={a}>{a}</li>)}</ul></details>}
       <div className="acoes" style={{ marginBottom: 8 }}>
         <input type="search" placeholder="Buscar por nº, código, peça ou observação" value={busca} onChange={(e) => setBusca(e.target.value)} style={{ flex: 1, minWidth: 260 }} />
         <span className="mudo pequeno">{lista.length} pedido(s) · {pecas} peça(s) · {brl(total)}</span>
+        {editavel && <button className="sec" disabled={ocupado || sel.size === 0} onClick={() => tirar([...sel])}>Tirar selecionados ({sel.size})</button>}
+        {cons && podeAprovar && cons.estado === 'conferido' && onAprovar && <button onClick={() => onAprovar(cons.id)}>Aprovar este cliente</button>}
         {onSimular && <button onClick={onSimular}>Simular este cliente</button>}
       </div>
       {ped.erro ? <div className="erro">{ped.erro}</div> : !ped.dados ? <p className="mudo">Carregando…</p>
         : lista.length === 0 ? <Vazio titulo="Nenhum pedido" texto="Nada encontrado para este cliente." />
-        : <div className="tabela-rolagem" style={{ maxHeight: '65vh' }}><table className="tabela-pedidos-bling">
-            <thead><tr><th>Pedido</th><th>Data</th><th>Situação</th><th>Código</th><th>Peça</th><th>Tam.</th><th style={{ textAlign: 'right' }}>Valor</th><th>Observação</th></tr></thead>
+        : <div className="tabela-rolagem" style={{ maxHeight: '60vh' }}><table>
+            <thead><tr>{editavel && <th />}<th>Pedido</th><th>Data</th><th>Situação</th><th>Código</th><th>Peça</th><th>Tam.</th><th style={{ textAlign: 'right' }}>Valor</th><th>Observação</th></tr></thead>
             <tbody>{lista.flatMap((p) => {
               const itens = p.itens?.length ? p.itens : [null]
+              const prob = p.problema ?? (p.tem_nota ? 'já tem nota' : null)
               return itens.map((i, k) => (
-                <tr key={`${p.bling_id}-${k}`} style={k === 0 ? { borderTop: '2px solid var(--borda, #ddd)' } : undefined}>
+                <tr key={`${p.bling_id}-${k}`} style={{ ...(k === 0 ? { borderTop: '2px solid var(--borda, #ddd)' } : {}), ...(prob ? { background: 'rgba(220, 60, 60, .08)' } : {}) }}>
                   {k === 0 && <>
+                    {editavel && <td rowSpan={itens.length}><input type="checkbox" aria-label={`Selecionar #${p.numero}`} checked={sel.has(p.bling_id)}
+                      onChange={(e) => setSel((s0) => { const n = new Set(s0); if (e.target.checked) n.add(p.bling_id); else n.delete(p.bling_id); return n })} /></td>}
                     <td rowSpan={itens.length}><a href={linkBling(p.bling_id)} target="_blank" rel="noopener noreferrer">#{p.numero}</a>
-                      {p.tem_nota && <div className="mudo pequeno">já tem nota</div>}</td>
+                      {prob && <div className="erro pequeno">{prob}</div>}
+                      {p.origem_estado === 'agrupado' && <div className="mudo pequeno">agrupado ✓</div>}</td>
                     <td rowSpan={itens.length}>{dataBr(p.data)}</td>
                     <td rowSpan={itens.length} className="pequeno">{sit[p.situacao_id] ?? p.situacao_id}</td>
                   </>}
