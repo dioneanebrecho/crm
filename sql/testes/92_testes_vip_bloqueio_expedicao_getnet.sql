@@ -52,14 +52,18 @@ begin
   assert api.svc_getnet_notificacao('{"payment_id": "nao-existe", "status": "APPROVED"}') = 'cobranca_desconhecida', 'desconhecida';
   r := api.vip_fechar_acumulado(v_emp, v_vip, 'pix', 'Pix do fim do dia conferido');
   assert r ->> 'resultado' = 'ok' and (r ->> 'pecas')::int = 2, 'fechar acumulado: ' || r::text;
-  assert (select count(*) from venda.mov_pedido p join crm.cad_cliente c on c.id = p.cliente_id where c.parceiro_id = v_vip) = 2, 'dois pedidos (3ª + acumulado)';
+  assert (select count(*) from venda.mov_pedido p join crm.cad_cliente c on c.id = p.cliente_id where c.parceiro_id = v_vip) = 1, 'um pedido só (3ª + acumulado, 0100b)';
+  select p.id into v_ped from venda.mov_pedido p join crm.cad_cliente c on c.id = p.cliente_id where c.parceiro_id = v_vip;
+  assert (select status = 'confirmado' and situacao_financeira = 'pago' from venda.mov_pedido where id = v_ped), 'pedido confirmado e pago';
+  assert (select count(*) from venda.mov_pedido_item where pedido_id = v_ped and estado = 'vendido') = 3, 'três peças vendidas no pedido';
 
   -- expedição: junta os pedidos pagos da mesma pessoa e endereço; frete cobrado depois
   r := api.expedicao_pendentes(v_emp);
   assert exists (select 1 from jsonb_array_elements(r) g where (g ->> 'parceiro_id')::uuid = v_vip), 'pendente para expedição';
   v_exp := api.expedicao_montar(v_emp, v_vip, (select endereco_entrega_id from live.mov_reserva where id = v_res1));
   v_n := (select count(*) from venda.rel_expedicao_pedido where expedicao_id = v_exp);
-  assert v_n = 2, 'os dois pedidos no mesmo envio: ' || v_n;
+  assert v_n = 1, 'o pedido no envio: ' || v_n;
+  assert (select status from venda.mov_pedido where id = v_ped) = 'em_separacao', 'em separação ao entrar no envio';
   begin perform api.expedicao_enviar(v_emp, v_exp, 'BR123456789BR'); assert false, 'enviou sem frete';
   exception when sqlstate '22023' then null; end;
   -- 0094a: sem conferência fechada não se cobra o frete
@@ -79,6 +83,7 @@ begin
   perform api.expedicao_enviar(v_emp, v_exp, 'br123456789br', 'Correios');
   assert (select estado from venda.mov_expedicao where id = v_exp) = 'enviada' and (select codigo_rastreio from venda.mov_expedicao where id = v_exp) = 'BR123456789BR', 'enviada';
   assert not exists (select 1 from venda.mov_pedido where id in (select pedido_id from venda.rel_expedicao_pedido where expedicao_id = v_exp) and estado <> 'expedido'), 'pedidos expedidos';
+  assert (select status from venda.mov_pedido where id = v_ped) = 'enviado', 'status enviado';
   assert jsonb_array_length(api.expedicoes(v_emp)) >= 1, 'lista de envios';
 
   -- lista de bloqueio: incluída pelo @ sem cadastro; vitrine responde "não disponível", tentativa medida; conversa fora das filas

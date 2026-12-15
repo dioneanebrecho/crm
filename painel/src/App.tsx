@@ -21,6 +21,7 @@ import Assistente, { esquecerAssistente } from './pages/Assistente'
 import Etiquetas from './pages/Etiquetas'
 import Vendas from './pages/Vendas'
 import Expedicao from './pages/Expedicao'
+import Pedidos from './pages/Pedidos'
 import Atendimento from './pages/Atendimento'
 import RespostasProntas from './pages/RespostasProntas'
 import PreferenciasVitrine from './pages/PreferenciasVitrine'
@@ -78,6 +79,7 @@ const ITENS = [
   { id: 'etiquetas', rotulo: 'Etiquetas', grupo: 'Preparar live', icone: <IEtiqueta /> },
   { id: 'preferencias_vitrine', rotulo: 'Preferências da vitrine', grupo: 'Preparar live', icone: <IAjustes /> },
   { id: 'vendas', rotulo: 'Central de vendas', grupo: 'Live e vendas', icone: <IMarca /> },
+  { id: 'pedidos', rotulo: 'Pedidos', grupo: 'Live e vendas', icone: <INota /> },
   { id: 'atendimento', rotulo: 'Caixa de entrada', grupo: 'Live e vendas', icone: <IConversa /> },
   { id: 'envios', rotulo: 'Expedição', grupo: 'Clientes e pós-venda', icone: <IEstoque /> },
   { id: 'movimentacao_financeira', rotulo: 'Movimentação financeira', grupo: 'Financeiro', icone: <IGestao /> },
@@ -343,6 +345,7 @@ function Painel() {
       case 'integracoes': return <Integracoes ctx={ctx} />
       case 'vendas': return <Vendas ctx={ctx} abrir={abrir} />
       case 'envios': return <Expedicao ctx={ctx} abrir={abrir} />
+      case 'pedidos': return <Pedidos ctx={ctx} abrir={abrir} />
       case 'atendimento': return <Atendimento key={atalho?.n ?? 0} ctx={ctx} abrir={abrir} inicial={atalho?.aba === 'atendimento' ? atalho.q : undefined} />
       case 'respostas_prontas': return <RespostasProntas ctx={ctx} />
       case 'preferencias_vitrine': return <PreferenciasVitrine ctx={ctx} />

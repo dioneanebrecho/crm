@@ -6,6 +6,7 @@ import { fmtMargem, margemBruta } from '../rentabilidade'
 import { Abas, Busca, Campo, Modal, Paginacao, useCarregar, Vazio, Titulo } from '../ui'
 import { apiGrades, ehPadrao, sugerirLocal, useTiposGrade } from '../apiGrades'
 import type { Contexto } from '../App'
+import PecasDoBling from './PecasDoBling'
 
 const LIMITE = 200
 const ALERTAS: Record<string, string> = {
@@ -57,6 +58,7 @@ export default function ProdutosBling({ ctx }: { ctx: Contexto }) {
           <Titulo ajuda={<>Cópia do cadastro de produtos do Bling, com o nome e o tamanho padronizados que o CRM propõe. <strong>Somente leitura:</strong> nada é gravado no Bling. Para cadastrar uma peça nova, com grade, estoque, QR e fotos, use <strong>Catálogo › Peças</strong>.</>}>Produtos Bling</Titulo>
         </div>
       </div>
+      <PecasDoBling ctx={ctx} />
       {r && (
         <div className="resumo-faixa">
           <div><strong>{r.total.toLocaleString('pt-BR')}</strong><span>produtos no total</span></div>

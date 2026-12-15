@@ -50,3 +50,7 @@ verify_jwt = false
 # Webhook de rastreio: a proteção é a assinatura HMAC em x-me-signature (Client Secret do aplicativo).
 [functions.melhor-envio-notificacao]
 verify_jwt = false
+
+# Saldo do Bling das variações que viraram Peças (0100e): chamada pelo painel com o JWT do usuário.
+[functions.bling-saldos]
+verify_jwt = true
