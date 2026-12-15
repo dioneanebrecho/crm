@@ -3,6 +3,8 @@ import type { Contexto } from '../App'
 import { apiBlingConsolidar as api, ESTADO_CONS, type CfgConsolidacao, type Consolidacao, type PedidoDetalhe, type Periodo, type Progresso, type SituacaoBling } from '../apiBlingConsolidar'
 import { brl } from '../apiVendas'
 import { Abas, Modal, useCarregar, Vazio } from '../ui'
+import { useEstadoTela } from '../abas'
+import PeriodoData from '../PeriodoData'
 
 // Pedidos do Bling → um pedido por cliente (0099a).
 // 1) Fila: clientes com mais de um pedido aguardando despacho (sem nota).
@@ -13,13 +15,6 @@ const linkBling = (id: number) => `https://www.bling.com.br/vendas.php#edit/${id
 // datas locais AAAA-MM-DD para o filtro de período
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 const diasAtras = (n: number) => { const d = new Date(); d.setDate(d.getDate() - n); return iso(d) }
-const ATALHOS: { rotulo: string; per: () => Periodo }[] = [
-  { rotulo: '7 dias', per: () => ({ de: diasAtras(7), ate: iso(new Date()) }) },
-  { rotulo: '15 dias', per: () => ({ de: diasAtras(15), ate: iso(new Date()) }) },
-  { rotulo: '30 dias', per: () => ({ de: diasAtras(30), ate: iso(new Date()) }) },
-  { rotulo: 'Este mês', per: () => { const d = new Date(); return { de: iso(new Date(d.getFullYear(), d.getMonth(), 1)), ate: iso(d) } } },
-  { rotulo: 'Mês passado', per: () => { const d = new Date(); return { de: iso(new Date(d.getFullYear(), d.getMonth() - 1, 1)), ate: iso(new Date(d.getFullYear(), d.getMonth(), 0)) } } },
-]
 
 // acompanhamento de "Conferir"/"Gravar": a Edge Function grava o andamento a cada pedido e a tela consulta a cada 1,5 s
 interface Andamento {
@@ -38,11 +33,12 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
   const [ocupado, setOcupado] = useState<string | null>(null)
   const [marcados, setMarcados] = useState<Set<number>>(new Set())
   const [aberto, setAberto] = useState<{ contato: number; nome: string; consolidacao: string | null } | null>(null)
-  const [modo, setModo] = useState<'tabela' | 'cards'>('tabela')
-  const [lote, setLote] = useState<string | null>(null)
+  const [modo, setModo] = useEstadoTela<'tabela' | 'cards'>('bling_consolidar.modo', 'tabela')
+  const [lote, setLote] = useEstadoTela<string | null>('bling_consolidar.lote', null)
   const [verCfg, setVerCfg] = useState(false)
-  const [vista, setVista] = useState<'fila' | 'simulacoes'>('fila')
-  const [periodo, setPeriodo] = useState<Periodo | null>(null)
+  const [vista, setVista] = useEstadoTela<'fila' | 'simulacoes'>('bling_consolidar.vista', 'fila')
+  // período, aba, modo e lote ficam lembrados no navegador (por empresa) ao atualizar a página
+  const [periodo, setPeriodo] = useEstadoTela<Periodo | null>('bling_consolidar.periodo', null)
   const [andamento, setAndamento] = useState<Andamento | null>(null)
 
   const cfg = useCarregar(() => api.cfg(ctx.empresa), [ctx.empresa, versao])
@@ -58,7 +54,7 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
     return () => clearInterval(t)
   }, [andamento?.ativo, lote, ctx.empresa])
   const lotes = useCarregar(() => api.lotes(ctx.empresa), [ctx.empresa, versao])
-  useEffect(() => { if (!lote && lotes.dados?.length) setLote(lotes.dados[0].lote) }, [lotes.dados, lote])
+  useEffect(() => { if (lotes.dados && (!lote || !lotes.dados.some((l) => l.lote === lote))) setLote(lotes.dados[0]?.lote ?? null) }, [lotes.dados, lote])
   const itens = useCarregar(() => lote ? api.lote(ctx.empresa, lote) : Promise.resolve([] as Consolidacao[]), [ctx.empresa, lote, versao])
   const situacoesOk = !!cfg.dados?.situacao_agrupado_id && !!cfg.dados?.situacao_consolidado_id
 
@@ -127,14 +123,9 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
 
       {vista === 'fila' && <>
       <h3>Clientes com mais de um pedido aguardando despacho</h3>
-      <div className="acoes" style={{ margin: '6px 0', flexWrap: 'wrap', gap: 8 }} role="group" aria-label="Período dos pedidos">
-        <span className="pequeno">Pedidos de</span>
-        <input type="date" aria-label="Data inicial" value={per.de ?? ''} max={per.ate ?? undefined} onChange={(e) => setPeriodo({ de: e.target.value || null, ate: per.ate })} />
-        <span className="pequeno">até</span>
-        <input type="date" aria-label="Data final" value={per.ate ?? ''} min={per.de ?? undefined} onChange={(e) => setPeriodo({ de: per.de, ate: e.target.value || null })} />
-        {ATALHOS.map((a) => { const v = a.per(); const ativo = v.de === per.de && v.ate === per.ate
-          return <button key={a.rotulo} type="button" className={ativo ? '' : 'sec'} aria-pressed={ativo} onClick={() => { setPeriodo(v); setMarcados(new Set()) }}>{a.rotulo}</button> })}
-        {periodoInvalido && <span className="erro pequeno">A data inicial é depois da final.</span>}
+      <div className="acoes" style={{ margin: '6px 0' }}>
+        <PeriodoData rotulo="Pedidos de" vazio="Escolha o período" ini={per.de ?? ''} fim={per.ate ?? ''}
+          onAplicar={(a, b) => { if (a && b) { setPeriodo({ de: a, ate: b }); setMarcados(new Set()) } }} />
       </div>
       {fila.erro ? <div className="erro">{fila.erro}</div> : periodoInvalido ? null : !fila.dados ? <p className="mudo">Carregando…</p>
         : fila.dados.length === 0 ? <Vazio titulo="Nada para juntar" texto="Nenhum cliente com mais de um pedido sem nota nas situações configuradas, nesse período." />
