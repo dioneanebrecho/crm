@@ -1,0 +1,49 @@
+import { funcao, rpc } from './api'
+
+// Pedido único por cliente no Bling (0099a). A separação e a etiqueta do Bling são por pedido;
+// aqui os pedidos do mesmo cliente aguardando despacho viram UM pedido consolidado, e os originais
+// vão para a situação "Agrupado" (sem cancelar). Simular e conferir não gravam nada no Bling.
+export interface PedidoBling {
+  bling_id: number; numero: number; data: string; total: number; itens: number | null
+  situacao_id: number; vendedor_id: number | null; loja_id: number | null
+}
+export interface ClienteFila {
+  contato_bling_id: number; contato: string | null; pedidos: number; itens: number; total: number
+  primeiro: string; ultimo: string; vendedores: number; lojas: number; lista: PedidoBling[]
+}
+export type EstadoConsolidacao = 'simulado' | 'conferido' | 'aprovado' | 'criado' | 'concluido' | 'erro' | 'descartado'
+export interface Origem extends PedidoBling { estado: 'pendente' | 'agrupado' | 'erro' | 'descartado'; erro: string | null }
+export interface Consolidacao {
+  id: string; contato_bling_id: number; contato: string | null; vendedor_id: number | null; loja_id: number | null
+  estado: EstadoConsolidacao; erro: string | null; diferencas: { alertas?: string[]; problemas?: string[] } | null
+  total_origem: number; itens_origem: number; total_novo: number | null; itens_novo: number | null
+  itens_previstos: { codigo: string; descricao: string; quantidade: number; valor: number; desconto: number }[] | null
+  pedido_novo_id: number | null; pedido_novo_numero: number | null
+  conferido_em: string | null; aprovado_em: string | null; gravado_em: string | null
+  origens: Origem[] | null
+}
+export interface Lote { lote: string; criado_em: string; clientes: number; pedidos: number; total: number; por_estado: Record<string, number> }
+export interface CfgConsolidacao { situacoes_origem: number[]; dias: number; situacao_agrupado_id: number | null; situacao_consolidado_id: number | null }
+export interface SituacaoBling { id: number; nome: string; herdada: number | null }
+
+export const ESTADO_CONS: Record<EstadoConsolidacao, string> = {
+  simulado: 'Simulado', conferido: 'Conferido no Bling', aprovado: 'Aprovado', criado: 'Criando…',
+  concluido: 'Consolidado', erro: 'Com problema', descartado: 'Descartado',
+}
+
+export const apiBlingConsolidar = {
+  fila: (empresa: string, dias: number | null) => rpc<ClienteFila[]>('bling_agrupar_fila', { p_empresa: empresa, p_dias: dias }),
+  simular: (empresa: string, contatos: number[] | null, dias: number | null) =>
+    rpc<{ lote: string | null; clientes: number; pedidos: number }>('bling_consolidar_simular', { p_empresa: empresa, p_contatos: contatos, p_dias: dias }),
+  lotes: (empresa: string) => rpc<Lote[]>('bling_consolidar_lotes', { p_empresa: empresa }),
+  lote: (empresa: string, lote: string) => rpc<Consolidacao[]>('bling_consolidar_lote', { p_empresa: empresa, p_lote: lote }),
+  aprovar: (empresa: string, lote: string, ids: string[] | null, limite: number | null) =>
+    rpc<number>('bling_consolidar_aprovar', { p_empresa: empresa, p_lote: lote, p_ids: ids, p_limite: limite }),
+  descartar: (empresa: string, lote: string) => rpc<number>('bling_consolidar_descartar', { p_empresa: empresa, p_lote: lote }),
+  cfg: (empresa: string) => rpc<CfgConsolidacao>('bling_consolidar_cfg', { p_empresa: empresa }),
+  salvarCfg: (empresa: string, dados: Partial<CfgConsolidacao>) => rpc<void>('bling_consolidar_cfg_salvar', { p_empresa: empresa, p_dados: dados }),
+  // Edge Function: confere (só leitura) as simuladas e grava as aprovadas, alguns clientes por chamada
+  processar: (empresa: string, lote: string) =>
+    funcao<{ resultado: Record<string, number>; restam: boolean }>('bling-consolidar-pedidos', { acao: 'processar', empresa, lote }),
+  situacoes: (empresa: string) => funcao<{ situacoes: SituacaoBling[] }>('bling-consolidar-pedidos', { acao: 'situacoes', empresa }),
+}
