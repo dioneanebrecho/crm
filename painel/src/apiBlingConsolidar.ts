@@ -12,7 +12,7 @@ export interface ClienteFila {
   primeiro: string; ultimo: string; vendedores: number; lojas: number; lista: PedidoBling[]
 }
 export type EstadoConsolidacao = 'simulado' | 'conferido' | 'aprovado' | 'criado' | 'concluido' | 'erro' | 'descartado'
-export interface Origem extends PedidoBling { estado: 'pendente' | 'agrupado' | 'erro' | 'descartado'; erro: string | null }
+export interface Origem extends PedidoBling { estado: 'pendente' | 'agrupado' | 'erro' | 'descartado'; erro: string | null; estornado?: boolean }
 export interface Consolidacao {
   id: string; contato_bling_id: number; contato: string | null; vendedor_id: number | null; loja_id: number | null
   estado: EstadoConsolidacao; erro: string | null; diferencas: { alertas?: string[]; problemas?: string[] } | null
@@ -20,6 +20,7 @@ export interface Consolidacao {
   itens_previstos: { codigo: string; descricao: string; quantidade: number; valor: number; desconto: number }[] | null
   pedido_novo_id: number | null; pedido_novo_numero: number | null
   conferido_em: string | null; aprovado_em: string | null; gravado_em: string | null
+  retomar?: boolean // erro no meio da gravação (estoque estornado/agrupado/consolidado criado): aprovar de novo retoma
   origens: Origem[] | null
 }
 export interface ItemPedido { codigo: string | null; descricao: string | null; tamanho: string | null; quantidade: number; valor_unit: number; desconto: number; valor_total: number }

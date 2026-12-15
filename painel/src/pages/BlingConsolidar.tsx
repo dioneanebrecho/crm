@@ -213,7 +213,7 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
           {x.pedido_novo_id && <div className="pequeno">Pedido consolidado: <a href={linkBling(x.pedido_novo_id)} target="_blank" rel="noopener noreferrer">#{x.pedido_novo_numero ?? x.pedido_novo_id}</a></div>}
           <div className="pequeno" style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: '2px 8px', maxHeight: 72, overflow: 'auto' }}>{(x.origens ?? []).filter((o) => o.estado !== 'descartado').map((o) => (
             <span key={o.bling_id} title={o.erro ?? ''}>
-              <a href={linkBling(o.bling_id)} target="_blank" rel="noopener noreferrer">#{o.numero}</a>{o.estado === 'agrupado' ? ' ✓' : o.estado === 'erro' ? ' ⚠' : ''}
+              <a href={linkBling(o.bling_id)} target="_blank" rel="noopener noreferrer">#{o.numero}</a>{o.estado === 'agrupado' ? ' ✓' : o.estado === 'erro' ? ' ⚠' : ''}{o.estornado ? ' ↺' : ''}
             </span>))}</div>
           <div><button className="link pequeno" onClick={() => setAberto({ contato: x.contato_bling_id, nome: x.contato ?? String(x.contato_bling_id), consolidacao: x.id })}>ver pedidos, itens e observações</button></div>
           {x.erro && <div className="erro pequeno">{x.erro}</div>}
@@ -221,6 +221,8 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
           {x.itens_previstos && <details className="pequeno"><summary>Itens do consolidado ({x.itens_previstos.length})</summary>
             <ul>{x.itens_previstos.map((i, k) => <li key={k}>{i.codigo} · {i.descricao} · {i.quantidade} × {brl(i.valor)}{i.desconto ? ` (−${i.desconto}%)` : ''}</li>)}</ul></details>}
           {gestor && x.estado === 'conferido' && situacoesOk && <div className="acoes"><button className="sec" disabled={!!ocupado} onClick={() => aprovar([x.id], null)}>Aprovar este cliente</button></div>}
+          {x.retomar && <div className="pequeno">A gravação parou no meio: há pedido em “Agrupado” e/ou com estoque estornado (↺). O backup está guardado; retome para terminar ou desfazer.</div>}
+          {gestor && x.retomar && situacoesOk && <div className="acoes"><button className="sec" disabled={!!ocupado} onClick={() => aprovar([x.id], null)}>Retomar gravação</button></div>}
         </article>))}</div>}
       </>}
       {aberto && <PedidosModal ctx={ctx} contato={aberto.contato} nome={aberto.nome} consolidacao={aberto.consolidacao} periodo={per} onFechar={() => setAberto(null)}

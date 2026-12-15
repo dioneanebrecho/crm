@@ -2,9 +2,9 @@
 // Chamada pelo painel com o JWT do usuário. Ações:
 //   situacoes  → lista as situações do módulo Vendas (para configurar "Agrupado" e "Agrupado – a separar")
 //   processar  → para um lote: CONFERE as consolidações simuladas (só leitura no Bling) e GRAVA as aprovadas
-// Gravar = POST do pedido consolidado → situação "Agrupado – a separar" no consolidado → situação "Agrupado" nos originais
-//          → relê o consolidado e compara o estoque físico dos produtos antes/depois (não pode mudar: a baixa é na nota).
-// Os originais NÃO são cancelados. Nenhuma regra de negócio mora aqui além de montar o corpo do pedido.
+// Gravar = backup dos originais → originais em "Agrupado" → estorno do estoque dos originais → POST do consolidado
+//          → situação "Agrupado – a separar" → relê e compara o estoque físico antes/depois (líquido não pode mudar).
+// Provisório (0099h): o certo será o pedido nascer no CRM. Os originais NÃO são cancelados (contas a receber ficam neles).
 import { chamar, clienteServico, clienteUsuario, cors, ehUuid, json } from '../_shared/comum.ts'
 
 const API = 'https://api.bling.com.br/Api/v3'
@@ -13,7 +13,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100
 const hoje = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date())
 
 type Svc = ReturnType<typeof clienteServico>
-interface Origem { bling_id: number; numero: number; total: number; situacao_id: number; estado: string }
+interface Origem { bling_id: number; numero: number; total: number; situacao_id: number; estado: string; situacao_backup?: number | null; estornado?: boolean }
 interface Tarefa {
   id: string; acao: 'conferir' | 'gravar'; contato_bling_id: number; vendedor_id: number | null; loja_id: number | null
   pedido_novo_id: number | null; corpo_post: Record<string, any> | null; estoque_antes: Record<string, { fisico: number; virtual: number }> | null; origens: Origem[]
@@ -124,53 +124,129 @@ async function conferir(svc: Svc, token: string, cfg: Cfg, t: Tarefa) {
   return problemas.length ? 'erro' : 'conferido'
 }
 
+// Rollback antes de o consolidado existir: relança o estoque dos originais estornados e volta a situação do backup.
+// Devolve o que não conseguiu desfazer (vai junto na mensagem de erro; a linha fica retomável pelo backup).
+async function desfazer(svc: Svc, token: string, cfg: Cfg, t: Tarefa, estornados: Set<number>, agrupados: Set<number>) {
+  const falhas: string[] = []
+  for (const o of t.origens) {
+    if (estornados.has(o.bling_id)) {
+      const r = await bling(token, `/pedidos/vendas/${o.bling_id}/lancar-estoque`, { method: 'POST' })
+      if (r.ok) { estornados.delete(o.bling_id); await svc.rpc('svc_bling_consolidar_backup', { p_id: t.id, p_bling_id: o.bling_id, p_evento: 'relancado', p_dados: null, p_erro: null }) }
+      else falhas.push(`#${o.numero} estoque não relançado (${erroBling(r)})`)
+    }
+  }
+  for (const o of t.origens) {
+    if (!agrupados.has(o.bling_id) || estornados.has(o.bling_id)) continue // sem estoque de volta, não mexe na situação
+    const sit = o.situacao_backup ?? o.situacao_id
+    const r = await bling(token, `/pedidos/vendas/${o.bling_id}/situacoes/${sit}`, { method: 'PATCH' })
+    if (r.ok) await svc.rpc('svc_bling_consolidar_backup', { p_id: t.id, p_bling_id: o.bling_id, p_evento: 'situacao_restaurada', p_dados: null, p_erro: null })
+    else falhas.push(`#${o.numero} não voltou para a situação ${sit} (${erroBling(r)})`)
+  }
+  void cfg
+  return falhas
+}
+
+// Gravar (provisório até o pedido nascer no CRM), por cliente:
+//   backup dos originais → originais em "Agrupado" → estorno do estoque dos originais → confere saldo
+//   → POST do consolidado (lança o estoque) → situação "Agrupado – a separar" → releitura e conferência.
+// Falha antes do consolidado existir: desfaz (relança estoque, volta situação). Queda no meio: "aprovar" de novo retoma.
 async function gravar(svc: Svc, token: string, cfg: Cfg, t: Tarefa) {
   if (!cfg.situacao_agrupado_id || !cfg.situacao_consolidado_id) throw new Error('situações "Agrupado" e "Agrupado – a separar" não configuradas')
   if (!t.corpo_post) throw new Error('consolidação sem corpo conferido')
-  const produtos = (t.corpo_post.itens ?? []).map((i: any) => Number(i.produto?.id)).filter(Boolean)
+  const itens = (t.corpo_post.itens ?? []) as any[]
+  const produtos = itens.map((i) => Number(i.produto?.id)).filter(Boolean)
   let novoId = t.pedido_novo_id
   let antes: Record<string, any> | null = null
-  const pendentes = t.origens.filter((x) => x.estado === 'pendente' || x.estado === 'erro')
-  // passos: reler originais + estoque + criar + situação do consolidado (só se ainda não criou) + originais em Agrupado + releitura final
-  const total = (novoId ? 0 : t.origens.length + 3) + pendentes.length + 1
+  const estornados = new Set(t.origens.filter((o) => o.estornado).map((o) => o.bling_id))
+  const agrupados = new Set(t.origens.filter((o) => o.estado === 'agrupado').map((o) => o.bling_id))
+  const n = t.origens.length
+  // passos: (sem consolidado) backup n + estoque 1 + agrupar n + estornar n + saldo 1 + criar 1 + situação 1; (com) agrupar pendentes; + releitura 1
+  const total = novoId ? n - agrupados.size + 1 : 3 * n + 5
   let feito = 0
   const passo = () => progresso(svc, t.id, 'gravar', ++feito, total)
   await progresso(svc, t.id, 'gravar', 0, total)
   if (!novoId) {
-    // os originais não podem ter mudado desde a conferência
-    for (const o of t.origens) {
-      const p = await lerPedido(token, o.bling_id)
+    try {
+      // 1. backup: os originais não podem ter mudado desde a conferência
+      for (const o of t.origens) {
+        const p = await lerPedido(token, o.bling_id)
+        await passo()
+        if (Number(p.notaFiscal?.id ?? 0) !== 0) throw new Error(`#${o.numero} ganhou nota depois da conferência`)
+        const sit = Number(p.situacao?.id)
+        const sitOk = agrupados.has(o.bling_id) ? sit === Number(cfg.situacao_agrupado_id) : cfg.situacoes_origem.map(Number).includes(sit)
+        if (!sitOk) throw new Error(`#${o.numero} mudou de situação depois da conferência (${sit})`)
+        if (Math.abs(Number(p.total) - Number(o.total)) > 0.01) throw new Error(`#${o.numero} mudou de valor depois da conferência`)
+        if (!agrupados.has(o.bling_id) && !estornados.has(o.bling_id)) {
+          await svc.rpc('svc_bling_consolidar_backup', { p_id: t.id, p_bling_id: o.bling_id, p_evento: 'backup', p_dados: p, p_erro: null })
+          o.situacao_backup = sit
+        }
+      }
+      // estoque de referência: lido antes de mexer; numa retomada vale o que foi gravado na primeira tentativa
+      if (t.estoque_antes && (estornados.size || agrupados.size)) antes = t.estoque_antes
+      else {
+        antes = await saldos(token, produtos)
+        await svc.rpc('svc_bling_consolidar_estoque_antes', { p_id: t.id, p_estoque: antes })
+      }
       await passo()
-      if (Number(p.notaFiscal?.id ?? 0) !== 0) throw new Error(`#${o.numero} ganhou nota depois da conferência`)
-      if (!cfg.situacoes_origem.map(Number).includes(Number(p.situacao?.id))) throw new Error(`#${o.numero} mudou de situação depois da conferência`)
-      if (Math.abs(Number(p.total) - Number(o.total)) > 0.01) throw new Error(`#${o.numero} mudou de valor depois da conferência`)
+      // 2. originais em "Agrupado" com o estoque ainda lançado (assim a troca de situação não lança de novo)
+      for (const o of t.origens) {
+        if (!agrupados.has(o.bling_id)) {
+          const s = await bling(token, `/pedidos/vendas/${o.bling_id}/situacoes/${cfg.situacao_agrupado_id}`, { method: 'PATCH' })
+          if (!s.ok) throw new Error(`#${o.numero} não foi para "Agrupado" (${erroBling(s)})`)
+          agrupados.add(o.bling_id)
+          await svc.rpc('svc_bling_consolidar_origem', { p_id: t.id, p_bling_id: o.bling_id, p_estado: 'agrupado', p_antes: null, p_erro: null })
+        }
+        await passo()
+      }
+      // 3. estorno do estoque dos originais (as peças voltam a ter saldo para o consolidado)
+      for (const o of t.origens) {
+        if (!estornados.has(o.bling_id)) {
+          const e = await bling(token, `/pedidos/vendas/${o.bling_id}/estornar-estoque`, { method: 'POST' })
+          if (!e.ok) throw new Error(`#${o.numero}: o Bling não estornou o estoque (${erroBling(e)})`)
+          estornados.add(o.bling_id)
+          await svc.rpc('svc_bling_consolidar_backup', { p_id: t.id, p_bling_id: o.bling_id, p_evento: 'estornado', p_dados: null, p_erro: null })
+        }
+        await passo()
+      }
+      // 4. saldo suficiente para o consolidado (senão o Bling recusa; melhor desfazer já)
+      const precisa: Record<string, number> = {}
+      for (const i of itens) if (i.produto?.id) precisa[String(i.produto.id)] = (precisa[String(i.produto.id)] ?? 0) + Number(i.quantidade)
+      const agora = await saldos(token, produtos)
+      await passo()
+      const faltam = Object.entries(precisa).filter(([k, q]) => (agora[k]?.fisico ?? 0) + 0.0001 < q).map(([k]) => k)
+      if (faltam.length) throw new Error(`depois do estorno ainda falta saldo em ${faltam.length} produto(s): ${faltam.slice(0, 5).join(', ')}`)
+      // 5. consolidado
+      const r = await bling(token, '/pedidos/vendas', { method: 'POST', body: JSON.stringify(t.corpo_post) })
+      if (!r.ok || !r.json?.data?.id) throw new Error(`o Bling recusou o pedido consolidado (${erroBling(r)})`)
+      novoId = Number(r.json.data.id)
+    } catch (e) {
+      const falhas = await desfazer(svc, token, cfg, t, estornados, agrupados)
+      throw new Error(`${(e as Error).message}. ${falhas.length ? 'NÃO DESFEITO: ' + falhas.join('; ') + ' (aprove de novo para retomar)' : 'Estoque e situação dos originais restaurados.'}`)
     }
-    antes = await saldos(token, produtos)
-    await passo()
-    const r = await bling(token, '/pedidos/vendas', { method: 'POST', body: JSON.stringify(t.corpo_post) })
-    if (!r.ok || !r.json?.data?.id) throw new Error(`o Bling recusou o pedido consolidado (${erroBling(r)})`)
-    novoId = Number(r.json.data.id)
     await svc.rpc('svc_bling_consolidar_registrar', { p_id: t.id, p_estado: 'criado', p_dados: { pedido_novo_id: novoId, estoque_antes: antes }, p_erro: null })
     await passo()
     const s = await bling(token, `/pedidos/vendas/${novoId}/situacoes/${cfg.situacao_consolidado_id}`, { method: 'PATCH' })
     if (!s.ok) throw new Error(`consolidado ${novoId} criado, mas não mudou de situação (${erroBling(s)})`)
     await passo()
-  }
-  for (const o of pendentes) {
-    const s = await bling(token, `/pedidos/vendas/${o.bling_id}/situacoes/${cfg.situacao_agrupado_id}`, { method: 'PATCH' })
-    await passo()
-    await svc.rpc('svc_bling_consolidar_origem', { p_id: t.id, p_bling_id: o.bling_id, p_estado: s.ok ? 'agrupado' : 'erro', p_antes: null, p_erro: s.ok ? null : erroBling(s) })
-    if (!s.ok) throw new Error(`#${o.numero} não foi para "Agrupado" (${erroBling(s)})`)
+  } else {
+    // retomada com o consolidado já criado: só falta agrupar o que ficou pendente (o estoque já está no consolidado)
+    for (const o of t.origens.filter((x) => !agrupados.has(x.bling_id))) {
+      const s = await bling(token, `/pedidos/vendas/${o.bling_id}/situacoes/${cfg.situacao_agrupado_id}`, { method: 'PATCH' })
+      await passo()
+      await svc.rpc('svc_bling_consolidar_origem', { p_id: t.id, p_bling_id: o.bling_id, p_estado: s.ok ? 'agrupado' : 'erro', p_antes: null, p_erro: s.ok ? null : erroBling(s) })
+      if (!s.ok) throw new Error(`#${o.numero} não foi para "Agrupado" (${erroBling(s)})`)
+    }
   }
   const novo = await lerPedido(token, novoId!)
   const depois = await saldos(token, produtos)
   await passo()
+  // estoque físico líquido não muda: os originais devolveram e o consolidado baixou as mesmas peças
   const base = antes ?? t.estoque_antes ?? {}
   const mudou = Object.keys(base).filter((k) => depois[k] && Math.abs(depois[k].fisico - base[k].fisico) > 0.0001)
   const totalOrigem = r2(t.origens.reduce((s, o) => s + Number(o.total), 0))
   const problemas: string[] = []
   if (Math.abs(Number(novo.total) - totalOrigem) > 0.02) problemas.push(`total do consolidado no Bling (${novo.total}) difere dos originais (${totalOrigem})`)
-  if (mudou.length) problemas.push(`estoque físico mudou em ${mudou.length} produto(s): ${mudou.slice(0, 5).join(', ')}`)
+  if (mudou.length) problemas.push(`estoque físico mudou em ${mudou.length} produto(s): ${mudou.slice(0, 5).map((k) => `${k} ${base[k].fisico}→${depois[k].fisico}`).join(', ')}`)
   await svc.rpc('svc_bling_consolidar_registrar', {
     p_id: t.id, p_estado: problemas.length ? 'erro' : 'concluido',
     p_dados: { pedido_novo_numero: novo.numero, total_novo: novo.total, itens_novo: novo.itens?.length ?? null, estoque_depois: depois, diferencas: { problemas } },
