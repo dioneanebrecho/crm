@@ -146,12 +146,28 @@ async function desfazer(svc: Svc, token: string, cfg: Cfg, t: Tarefa, estornados
   return falhas
 }
 
+// Situação do consolidado = a que os originais tinham antes de ir para "Agrupado" (decisão do Dione, 15/12/2026):
+// a mais comum entre eles; empate → a do pedido mais recente. Sem nenhuma conhecida, usa a configurada.
+function situacaoHerdada(t: Tarefa, cfg: Cfg): number | null {
+  const conta = new Map<number, number>()
+  let ultima: number | null = null
+  for (const o of t.origens) { // origens vêm em ordem de data/número
+    const sit = Number(o.situacao_backup ?? o.situacao_id)
+    if (!sit || sit === Number(cfg.situacao_agrupado_id)) continue
+    conta.set(sit, (conta.get(sit) ?? 0) + 1); ultima = sit
+  }
+  if (!conta.size) return cfg.situacao_consolidado_id
+  const max = Math.max(...conta.values())
+  const empatadas = [...conta.entries()].filter(([, v]) => v === max).map(([k]) => k)
+  return ultima != null && empatadas.includes(ultima) ? ultima : empatadas[0]
+}
+
 // Gravar (provisório até o pedido nascer no CRM), por cliente:
 //   backup dos originais → originais em "Agrupado" → estorno do estoque dos originais → confere saldo
-//   → POST do consolidado (lança o estoque) → situação "Agrupado – a separar" → releitura e conferência.
+//   → POST do consolidado (lança o estoque) → situação que os originais tinham (situacaoHerdada) → releitura e conferência.
 // Falha antes do consolidado existir: desfaz (relança estoque, volta situação). Queda no meio: "aprovar" de novo retoma.
 async function gravar(svc: Svc, token: string, cfg: Cfg, t: Tarefa) {
-  if (!cfg.situacao_agrupado_id || !cfg.situacao_consolidado_id) throw new Error('situações "Agrupado" e "Agrupado – a separar" não configuradas')
+  if (!cfg.situacao_agrupado_id) throw new Error('situação "Agrupado" não configurada')
   if (!t.corpo_post) throw new Error('consolidação sem corpo conferido')
   const itens = (t.corpo_post.itens ?? []) as any[]
   const produtos = itens.map((i) => Number(i.produto?.id)).filter(Boolean)
@@ -225,8 +241,11 @@ async function gravar(svc: Svc, token: string, cfg: Cfg, t: Tarefa) {
     }
     await svc.rpc('svc_bling_consolidar_registrar', { p_id: t.id, p_estado: 'criado', p_dados: { pedido_novo_id: novoId, estoque_antes: antes }, p_erro: null })
     await passo()
-    const s = await bling(token, `/pedidos/vendas/${novoId}/situacoes/${cfg.situacao_consolidado_id}`, { method: 'PATCH' })
-    if (!s.ok) throw new Error(`consolidado ${novoId} criado, mas não mudou de situação (${erroBling(s)})`)
+    const sitNovo = situacaoHerdada(t, cfg)
+    if (sitNovo) {
+      const s = await bling(token, `/pedidos/vendas/${novoId}/situacoes/${sitNovo}`, { method: 'PATCH' })
+      if (!s.ok) throw new Error(`consolidado ${novoId} criado, mas não foi para a situação ${sitNovo} dos originais (${erroBling(s)}); ajuste a situação dele no Bling`)
+    }
     await passo()
   } else {
     // retomada com o consolidado já criado: só falta agrupar o que ficou pendente (o estoque já está no consolidado)

@@ -439,10 +439,10 @@ function ConfigSituacoes({ ctx, cfg, onSalvo, onFechar }: { ctx: Contexto; cfg: 
       {erro && <div className="erro">{erro}</div>}
       {!sits && !erro && <p className="mudo">Lendo as situações no Bling…</p>}
       <h4 style={{ margin: '4px 0' }}>1. Situações novas</h4>
-      <p className="pequeno mudo" style={{ marginTop: 0 }}>“Agrupado” vai nos pedidos originais (não gera nota nem entra na separação). “Agrupado – a separar” vai no consolidado (precisa aparecer na separação/checkout).</p>
+      <p className="pequeno mudo" style={{ marginTop: 0 }}>“Agrupado” vai nos pedidos originais (não gera nota nem entra na separação). O consolidado herda a situação que os originais tinham (a mais comum entre eles); “Agrupado – a separar” só é usada se não der para saber qual era. No Bling, cadastre as transições das situações de despacho para “Agrupado” (Configurações › Sistema › Gerenciador de Transições), sem ações de estoque.</p>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12 }}>
         <label className="pequeno">Originais (“Agrupado”)<select value={agrupado} onChange={(e) => { setAgrupado(e.target.value); alternar(Number(e.target.value), false) }} style={{ width: '100%' }}><option value="">— escolha —</option>{opcoes}</select></label>
-        <label className="pequeno">Consolidado (“Agrupado – a separar”)<select value={consolidado} onChange={(e) => { setConsolidado(e.target.value); alternar(Number(e.target.value), false) }} style={{ width: '100%' }}><option value="">— escolha —</option>{opcoes}</select></label>
+        <label className="pequeno">Consolidado, se não souber a situação dos originais<select value={consolidado} onChange={(e) => { setConsolidado(e.target.value); alternar(Number(e.target.value), false) }} style={{ width: '100%' }}><option value="">— escolha —</option>{opcoes}</select></label>
       </div>
 
       <h4 style={{ margin: '14px 0 4px' }}>2. O que conta como “aguardando despacho” <span className="mudo pequeno">({origem.length} marcada{origem.length === 1 ? '' : 's'})</span></h4>
