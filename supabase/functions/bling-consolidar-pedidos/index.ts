@@ -97,11 +97,18 @@ async function saldos(token: string, ids: number[]) {
   return mapa
 }
 
+// progresso visível no painel ("pedido X de N"); falha aqui nunca para o processamento
+const progresso = (svc: Svc, id: string, etapa: string, feito: number, total: number) =>
+  svc.rpc('svc_bling_consolidar_progresso', { p_id: id, p_etapa: etapa, p_feito: feito, p_total: total }).then(() => {}, () => {})
+
 async function conferir(svc: Svc, token: string, cfg: Cfg, t: Tarefa) {
   const originais: Record<string, any>[] = []
   const problemas: string[] = []
-  for (const o of t.origens) {
+  const n = t.origens.length
+  await progresso(svc, t.id, 'conferir', 0, n)
+  for (const [k, o] of t.origens.entries()) {
     const p = await lerPedido(token, o.bling_id)
+    await progresso(svc, t.id, 'conferir', k + 1, n)
     await svc.rpc('svc_bling_consolidar_origem', { p_id: t.id, p_bling_id: o.bling_id, p_estado: 'pendente', p_antes: p, p_erro: null })
     if (Number(p.contato?.id) !== Number(t.contato_bling_id)) problemas.push(`#${o.numero}: outro cliente`)
     if (Number(p.notaFiscal?.id ?? 0) !== 0) problemas.push(`#${o.numero}: já tem nota`)
@@ -123,29 +130,41 @@ async function gravar(svc: Svc, token: string, cfg: Cfg, t: Tarefa) {
   const produtos = (t.corpo_post.itens ?? []).map((i: any) => Number(i.produto?.id)).filter(Boolean)
   let novoId = t.pedido_novo_id
   let antes: Record<string, any> | null = null
+  const pendentes = t.origens.filter((x) => x.estado === 'pendente' || x.estado === 'erro')
+  // passos: reler originais + estoque + criar + situação do consolidado (só se ainda não criou) + originais em Agrupado + releitura final
+  const total = (novoId ? 0 : t.origens.length + 3) + pendentes.length + 1
+  let feito = 0
+  const passo = () => progresso(svc, t.id, 'gravar', ++feito, total)
+  await progresso(svc, t.id, 'gravar', 0, total)
   if (!novoId) {
     // os originais não podem ter mudado desde a conferência
     for (const o of t.origens) {
       const p = await lerPedido(token, o.bling_id)
+      await passo()
       if (Number(p.notaFiscal?.id ?? 0) !== 0) throw new Error(`#${o.numero} ganhou nota depois da conferência`)
       if (!cfg.situacoes_origem.map(Number).includes(Number(p.situacao?.id))) throw new Error(`#${o.numero} mudou de situação depois da conferência`)
       if (Math.abs(Number(p.total) - Number(o.total)) > 0.01) throw new Error(`#${o.numero} mudou de valor depois da conferência`)
     }
     antes = await saldos(token, produtos)
+    await passo()
     const r = await bling(token, '/pedidos/vendas', { method: 'POST', body: JSON.stringify(t.corpo_post) })
     if (!r.ok || !r.json?.data?.id) throw new Error(`o Bling recusou o pedido consolidado (${erroBling(r)})`)
     novoId = Number(r.json.data.id)
     await svc.rpc('svc_bling_consolidar_registrar', { p_id: t.id, p_estado: 'criado', p_dados: { pedido_novo_id: novoId, estoque_antes: antes }, p_erro: null })
+    await passo()
     const s = await bling(token, `/pedidos/vendas/${novoId}/situacoes/${cfg.situacao_consolidado_id}`, { method: 'PATCH' })
     if (!s.ok) throw new Error(`consolidado ${novoId} criado, mas não mudou de situação (${erroBling(s)})`)
+    await passo()
   }
-  for (const o of t.origens.filter((x) => x.estado === 'pendente' || x.estado === 'erro')) {
+  for (const o of pendentes) {
     const s = await bling(token, `/pedidos/vendas/${o.bling_id}/situacoes/${cfg.situacao_agrupado_id}`, { method: 'PATCH' })
+    await passo()
     await svc.rpc('svc_bling_consolidar_origem', { p_id: t.id, p_bling_id: o.bling_id, p_estado: s.ok ? 'agrupado' : 'erro', p_antes: null, p_erro: s.ok ? null : erroBling(s) })
     if (!s.ok) throw new Error(`#${o.numero} não foi para "Agrupado" (${erroBling(s)})`)
   }
   const novo = await lerPedido(token, novoId!)
   const depois = await saldos(token, produtos)
+  await passo()
   const base = antes ?? t.estoque_antes ?? {}
   const mudou = Object.keys(base).filter((k) => depois[k] && Math.abs(depois[k].fisico - base[k].fisico) > 0.0001)
   const totalOrigem = r2(t.origens.reduce((s, o) => s + Number(o.total), 0))
@@ -189,7 +208,7 @@ Deno.serve(async (req) => {
       return json(req, 200, { situacoes: await situacoes(token) })
     }
     if (acao !== 'processar' || !ehUuid(lote)) return json(req, 400, { erro: 'ação inválida' })
-    const { data, error } = await usuario.rpc('bling_consolidar_tarefas', { p_empresa: empresa, p_lote: lote, p_limite: 3 })
+    const { data, error } = await usuario.rpc('bling_consolidar_tarefas', { p_empresa: empresa, p_lote: lote, p_limite: 1 })
     if (error) return json(req, 403, { erro: error.message })
     const cfg = data.cfg as Cfg
     const resultado: Record<string, number> = {}

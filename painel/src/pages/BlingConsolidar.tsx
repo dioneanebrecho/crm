@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Contexto } from '../App'
-import { apiBlingConsolidar as api, ESTADO_CONS, type CfgConsolidacao, type Consolidacao, type PedidoDetalhe, type SituacaoBling } from '../apiBlingConsolidar'
+import { apiBlingConsolidar as api, ESTADO_CONS, type CfgConsolidacao, type Consolidacao, type PedidoDetalhe, type Periodo, type Progresso, type SituacaoBling } from '../apiBlingConsolidar'
 import { brl } from '../apiVendas'
 import { Abas, Modal, useCarregar, Vazio } from '../ui'
 
@@ -10,6 +10,23 @@ import { Abas, Modal, useCarregar, Vazio } from '../ui'
 // 4) Aprovar (admin/gestor; comece por 1 cliente). 5) Gravar: cria o consolidado e põe os originais em "Agrupado".
 const dataBr = (d: string | null | undefined) => d ? d.slice(0, 10).split('-').reverse().join('/') : '—'
 const linkBling = (id: number) => `https://www.bling.com.br/vendas.php#edit/${id}`
+// datas locais AAAA-MM-DD para o filtro de período
+const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+const diasAtras = (n: number) => { const d = new Date(); d.setDate(d.getDate() - n); return iso(d) }
+const ATALHOS: { rotulo: string; per: () => Periodo }[] = [
+  { rotulo: '7 dias', per: () => ({ de: diasAtras(7), ate: iso(new Date()) }) },
+  { rotulo: '15 dias', per: () => ({ de: diasAtras(15), ate: iso(new Date()) }) },
+  { rotulo: '30 dias', per: () => ({ de: diasAtras(30), ate: iso(new Date()) }) },
+  { rotulo: 'Este mês', per: () => { const d = new Date(); return { de: iso(new Date(d.getFullYear(), d.getMonth(), 1)), ate: iso(d) } } },
+  { rotulo: 'Mês passado', per: () => { const d = new Date(); return { de: iso(new Date(d.getFullYear(), d.getMonth() - 1, 1)), ate: iso(new Date(d.getFullYear(), d.getMonth(), 0)) } } },
+]
+
+// acompanhamento de "Conferir"/"Gravar": a Edge Function grava o andamento a cada pedido e a tela consulta a cada 1,5 s
+interface Andamento {
+  acao: 'conferir' | 'gravar'; alvos: { id: string; contato: string; n: number }[]
+  inicioDb: string; inicioMs: number; ativo: boolean; falha: string | null; dados: Progresso | null
+}
+
 const SELO: Record<string, string> = { simulado: 'reservada', conferido: 'disponivel', aprovado: 'reservada', criado: 'reservada', concluido: 'vendida', erro: 'cancelada', descartado: 'cancelada' }
 
 export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
@@ -25,9 +42,21 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
   const [lote, setLote] = useState<string | null>(null)
   const [verCfg, setVerCfg] = useState(false)
   const [vista, setVista] = useState<'fila' | 'simulacoes'>('fila')
+  const [periodo, setPeriodo] = useState<Periodo | null>(null)
+  const [andamento, setAndamento] = useState<Andamento | null>(null)
 
   const cfg = useCarregar(() => api.cfg(ctx.empresa), [ctx.empresa, versao])
-  const fila = useCarregar(() => api.fila(ctx.empresa, null), [ctx.empresa, versao])
+  // período inicial = padrão da configuração (últimos N dias); depois o usuário escolhe na tela
+  useEffect(() => { if (!periodo && cfg.dados) setPeriodo({ de: diasAtras(cfg.dados.dias || 30), ate: iso(new Date()) }) }, [cfg.dados, periodo])
+  const per: Periodo = periodo ?? { de: null, ate: null }
+  const periodoInvalido = !!per.de && !!per.ate && per.de > per.ate
+  const fila = useCarregar(() => periodo && !periodoInvalido ? api.fila(ctx.empresa, per) : new Promise<never>(() => {}), [ctx.empresa, versao, per.de, per.ate])
+  // enquanto confere/grava, consulta o andamento
+  useEffect(() => {
+    if (!andamento?.ativo || !lote) return
+    const t = setInterval(() => { api.progresso(ctx.empresa, lote).then((d) => setAndamento((a) => a && a.ativo ? { ...a, dados: d } : a)).catch(() => {}) }, 1500)
+    return () => clearInterval(t)
+  }, [andamento?.ativo, lote, ctx.empresa])
   const lotes = useCarregar(() => api.lotes(ctx.empresa), [ctx.empresa, versao])
   useEffect(() => { if (!lote && lotes.dados?.length) setLote(lotes.dados[0].lote) }, [lotes.dados, lote])
   const itens = useCarregar(() => lote ? api.lote(ctx.empresa, lote) : Promise.resolve([] as Consolidacao[]), [ctx.empresa, lote, versao])
@@ -38,20 +67,32 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
     try { const m = await fn(); if (m) setAviso(m) } catch (e) { setAviso((e as Error).message) } finally { setOcupado(null); atualizar() }
   }
   const simular = (todos: boolean) => rodar('simular', async () => {
-    const r = await api.simular(ctx.empresa, todos ? null : [...marcados], null)
+    const r = await api.simular(ctx.empresa, todos ? null : [...marcados], per)
     if (!r.lote) return 'Nenhum cliente com mais de um pedido nos selecionados.'
     setLote(r.lote); setMarcados(new Set()); setVista('simulacoes')
     return `Simulação criada: ${r.clientes} cliente(s), ${r.pedidos} pedido(s). Nada foi gravado no Bling. Agora clique em "1. Conferir no Bling".`
   })
   // a Edge Function processa poucos clientes por chamada; repete até acabar
-  const processar = (rotulo: string) => rodar(rotulo, async () => {
+  const processar = (rotulo: 'conferir' | 'gravar') => rodar(rotulo, async () => {
     if (!lote) return
+    const alvos = lista.filter((x) => rotulo === 'conferir' ? x.estado === 'simulado' : ['aprovado', 'criado'].includes(x.estado))
+      .map((x) => ({ id: x.id, contato: x.contato ?? String(x.contato_bling_id), n: (x.origens ?? []).filter((o) => o.estado !== 'descartado').length || 1 }))
+    const p0 = await api.progresso(ctx.empresa, lote)
+    setAndamento({ acao: rotulo, alvos, inicioDb: p0.agora, inicioMs: Date.now(), ativo: true, falha: null, dados: p0 })
     const total: Record<string, number> = {}
-    for (let i = 0; i < 200; i++) {
-      const r = await api.processar(ctx.empresa, lote)
-      for (const [k, v] of Object.entries(r.resultado)) total[k] = (total[k] ?? 0) + v
-      atualizar()
-      if (!r.restam || Object.keys(r.resultado).length === 0) break
+    try {
+      for (let i = 0; i < 400; i++) {
+        const r = await api.processar(ctx.empresa, lote)
+        for (const [k, v] of Object.entries(r.resultado)) total[k] = (total[k] ?? 0) + v
+        atualizar()
+        if (!r.restam || Object.keys(r.resultado).length === 0) break
+      }
+    } catch (e) {
+      setAndamento((a) => a && { ...a, falha: (e as Error).message })
+      throw e
+    } finally {
+      const fim = await api.progresso(ctx.empresa, lote).catch(() => null)
+      setAndamento((a) => a && { ...a, ativo: false, dados: fim ?? a.dados })
     }
     return 'Resultado: ' + (Object.entries(total).map(([k, v]) => `${v} ${ESTADO_CONS[k as keyof typeof ESTADO_CONS] ?? k}`).join(', ') || 'nada a processar')
   })
@@ -86,13 +127,22 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
 
       {vista === 'fila' && <>
       <h3>Clientes com mais de um pedido aguardando despacho</h3>
-      {fila.erro ? <div className="erro">{fila.erro}</div> : !fila.dados ? <p className="mudo">Carregando…</p>
-        : fila.dados.length === 0 ? <Vazio titulo="Nada para juntar" texto="Nenhum cliente com mais de um pedido sem nota nas situações configuradas." />
+      <div className="acoes" style={{ margin: '6px 0', flexWrap: 'wrap', gap: 8 }} role="group" aria-label="Período dos pedidos">
+        <span className="pequeno">Pedidos de</span>
+        <input type="date" aria-label="Data inicial" value={per.de ?? ''} max={per.ate ?? undefined} onChange={(e) => setPeriodo({ de: e.target.value || null, ate: per.ate })} />
+        <span className="pequeno">até</span>
+        <input type="date" aria-label="Data final" value={per.ate ?? ''} min={per.de ?? undefined} onChange={(e) => setPeriodo({ de: per.de, ate: e.target.value || null })} />
+        {ATALHOS.map((a) => { const v = a.per(); const ativo = v.de === per.de && v.ate === per.ate
+          return <button key={a.rotulo} type="button" className={ativo ? '' : 'sec'} aria-pressed={ativo} onClick={() => { setPeriodo(v); setMarcados(new Set()) }}>{a.rotulo}</button> })}
+        {periodoInvalido && <span className="erro pequeno">A data inicial é depois da final.</span>}
+      </div>
+      {fila.erro ? <div className="erro">{fila.erro}</div> : periodoInvalido ? null : !fila.dados ? <p className="mudo">Carregando…</p>
+        : fila.dados.length === 0 ? <Vazio titulo="Nada para juntar" texto="Nenhum cliente com mais de um pedido sem nota nas situações configuradas, nesse período." />
         : <>
           <div className="acoes" style={{ margin: '6px 0' }}>
             {pode && <button disabled={!!ocupado || marcados.size === 0} onClick={() => simular(false)}>Simular selecionados ({marcados.size})</button>}
             {pode && <button className="sec" disabled={!!ocupado} onClick={() => simular(true)}>Simular todos ({fila.dados.length})</button>}
-            <span className="mudo pequeno">{fila.dados.reduce((s, c) => s + c.pedidos, 0)} pedidos de {fila.dados.length} clientes</span>
+            <span className="mudo pequeno">{fila.dados.reduce((s, c) => s + c.pedidos, 0)} pedidos de {fila.dados.length} clientes entre {dataBr(per.de)} e {dataBr(per.ate)}</span>
           </div>
           <div className="tabela-rolagem"><table>
             <thead><tr><th /><th>Cliente</th><th>Pedidos</th><th>Peças</th><th>Total</th><th>Período</th><th /></tr></thead>
@@ -134,6 +184,7 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
         {gestor && <button disabled={!!ocupado || !(conta.aprovado || conta.criado)} onClick={() => processar('gravar')} title="Cria o consolidado no Bling e põe os originais em Agrupado.">{ocupado === 'gravar' ? 'Gravando…' : '3. Gravar no Bling'}</button>}
         {pode && <button className="sec" disabled={!!ocupado} onClick={() => rodar('descartar', async () => { await api.descartar(ctx.empresa, lote); return 'Simulação descartada.' })}>Descartar</button>}
       </div>}
+      {andamento && <BarraAndamento a={andamento} onFechar={() => setAndamento(null)} />}
       {itens.erro && <div className="erro">{itens.erro}</div>}
       {modo === 'tabela' && lista.some((x) => x.estado !== 'descartado') && <div className="tabela-rolagem"><table>
         <thead><tr><th>Cliente</th><th>Pedidos</th><th>Peças</th><th>Total</th><th>Status</th><th>Problemas</th><th>Pedido no Bling</th><th /></tr></thead>
@@ -172,14 +223,73 @@ export default function BlingConsolidar({ ctx }: { ctx: Contexto }) {
           {gestor && x.estado === 'conferido' && situacoesOk && <div className="acoes"><button className="sec" disabled={!!ocupado} onClick={() => aprovar([x.id], null)}>Aprovar este cliente</button></div>}
         </article>))}</div>}
       </>}
-      {aberto && <PedidosModal ctx={ctx} contato={aberto.contato} nome={aberto.nome} consolidacao={aberto.consolidacao} onFechar={() => setAberto(null)}
+      {aberto && <PedidosModal ctx={ctx} contato={aberto.contato} nome={aberto.nome} consolidacao={aberto.consolidacao} periodo={per} onFechar={() => setAberto(null)}
         cons={aberto.consolidacao ? lista.find((x) => x.id === aberto.consolidacao) ?? null : null} pode={pode} podeAprovar={gestor && situacoesOk}
         onMudou={atualizar} onAvisar={setAviso} onAprovar={(id) => { setAberto(null); aprovar([id], null) }}
         onSimular={pode && !aberto.consolidacao ? () => { const c = aberto.contato; setAberto(null); rodar('simular', async () => {
-          const r = await api.simular(ctx.empresa, [c], null)
+          const r = await api.simular(ctx.empresa, [c], per)
           if (!r.lote) return 'Esse cliente não tem mais de um pedido aguardando despacho.'
           setLote(r.lote); setVista('simulacoes'); return `Simulação criada: ${r.pedidos} pedido(s). Agora clique em "1. Conferir no Bling".`
         }) } : undefined} />}
+    </div>
+  )
+}
+
+const duracao = (s: number) => s < 60 ? `${Math.max(1, Math.round(s))} s` : `${Math.round(s / 60)} min`
+
+function BarraAndamento({ a, onFechar }: { a: Andamento; onFechar: () => void }) {
+  const itens = new Map((a.dados?.itens ?? []).map((i) => [i.id, i]))
+  const agoraDb = a.dados ? Date.parse(a.dados.agora) : Date.now()
+  const desde = Date.parse(a.inicioDb) - 2000
+  // peso de cada cliente ≈ chamadas ao Bling (conferir: 1 por pedido; gravar: ~2 por pedido)
+  const peso = (n: number) => a.acao === 'conferir' ? n : 2 * n + 4
+  let feito = 0; let total = 0
+  let atual: { contato: string; feito: number; total: number; em: number } | null = null
+  const terminados: { contato: string; estado: string; erro: string | null }[] = []
+  for (const alvo of a.alvos) {
+    const i = itens.get(alvo.id); const w = peso(alvo.n); total += w
+    if (!i) continue
+    const acabou = a.acao === 'conferir' ? i.estado !== 'simulado' : !['aprovado', 'criado'].includes(i.estado)
+    if (acabou) { feito += w; terminados.push({ contato: i.contato, estado: i.estado, erro: i.erro }); continue }
+    if (i.etapa === a.acao && i.inicio && Date.parse(i.inicio) >= desde && i.total) {
+      feito += w * Math.min(1, (i.feito ?? 0) / i.total)
+      const em = i.em ? Date.parse(i.em) : agoraDb
+      if (!atual || em > atual.em) atual = { contato: i.contato, feito: i.feito ?? 0, total: i.total, em }
+    }
+  }
+  const parado = atual ? Math.max(0, (agoraDb - atual.em) / 1000) : 0
+  const pct = total ? Math.min(100, (feito / total) * 100) : 0
+  const passou = (Date.now() - a.inicioMs) / 1000
+  const resta = pct > 2 && pct < 100 ? passou * (100 - pct) / pct : null
+  const comErro = terminados.filter((t) => t.estado === 'erro')
+  const ok = terminados.length - comErro.length
+  const naoFeitos = a.alvos.length - terminados.length
+  const verbo = a.acao === 'conferir' ? 'Conferindo' : 'Gravando'
+  const cor = a.falha ? '#c0392b' : comErro.length ? '#d68910' : 'var(--destaque, #c9a227)'
+  return (
+    <div className="painel" role="status" aria-live="polite" style={{ padding: 12, margin: '8px 0' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'baseline' }}>
+        <strong>{a.ativo ? `${verbo} no Bling…` : a.falha ? 'Parou com erro' : a.acao === 'conferir' ? 'Conferência terminada' : 'Gravação terminada'}</strong>
+        <span className="pequeno">
+          {terminados.length} de {a.alvos.length} cliente(s) · {Math.round(pct)}%
+          {a.ativo && <> · {resta != null ? `faltam ~${duracao(resta)}` : 'calculando o tempo…'} · {duracao(passou)} decorrido(s)</>}
+          {!a.ativo && <> · levou {duracao(passou)} <button type="button" className="link" onClick={onFechar}>fechar</button></>}
+        </span>
+      </div>
+      <div style={{ height: 10, borderRadius: 5, background: 'var(--borda, #ddd)', overflow: 'hidden', margin: '8px 0' }}
+        role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
+        <div style={{ width: `${pct}%`, height: '100%', background: cor, transition: 'width .6s ease' }} />
+      </div>
+      {a.ativo && atual && <div className="pequeno">
+        {atual.contato}: {a.acao === 'conferir' ? `pedido ${atual.feito} de ${atual.total}` : `passo ${atual.feito} de ${atual.total}`}
+        {parado > 30 && <span className="mudo"> · sem resposta do Bling há {duracao(parado)} (pode ser o limite de requisições; continua sozinho)</span>}
+      </div>}
+      {a.ativo && !atual && <div className="pequeno mudo">Iniciando…</div>}
+      {a.falha && <div className="erro pequeno">{a.falha}. O que já foi {a.acao === 'conferir' ? 'conferido' : 'gravado'} ficou salvo: clique no botão de novo para continuar de onde parou.</div>}
+      {!a.ativo && !a.falha && <div className="pequeno">{ok} cliente(s) {a.acao === 'conferir' ? 'conferido(s)' : 'consolidado(s)'}{comErro.length ? `, ${comErro.length} com problema` : ''}{naoFeitos > 0 ? `, ${naoFeitos} não processado(s)` : ''}.</div>}
+      {comErro.length > 0 && <ul className="pequeno erro" style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+        {comErro.slice(0, 8).map((t) => <li key={t.contato}><strong>{t.contato}</strong>: {t.erro ?? 'com problema'}</li>)}
+        {comErro.length > 8 && <li>… e mais {comErro.length - 8}</li>}</ul>}
     </div>
   )
 }
@@ -195,12 +305,12 @@ function useSituacoes(empresa: string) {
   return m
 }
 
-function PedidosModal({ ctx, contato, nome, consolidacao, onFechar, onSimular, cons = null, pode = false, podeAprovar = false, onMudou, onAvisar, onAprovar }: {
-  ctx: Contexto; contato: number; nome: string; consolidacao: string | null; onFechar: () => void; onSimular?: () => void
+function PedidosModal({ ctx, contato, nome, consolidacao, periodo, onFechar, onSimular, cons = null, pode = false, podeAprovar = false, onMudou, onAvisar, onAprovar }: {
+  ctx: Contexto; contato: number; nome: string; consolidacao: string | null; periodo: Periodo; onFechar: () => void; onSimular?: () => void
   cons?: Consolidacao | null; pode?: boolean; podeAprovar?: boolean; onMudou?: () => void; onAvisar?: (m: string) => void; onAprovar?: (id: string) => void
 }) {
   const [versao, setVersao] = useState(0)
-  const ped = useCarregar(() => api.pedidosCliente(ctx.empresa, contato, consolidacao), [ctx.empresa, contato, consolidacao, versao])
+  const ped = useCarregar(() => api.pedidosCliente(ctx.empresa, contato, consolidacao, periodo), [ctx.empresa, contato, consolidacao, versao, periodo.de, periodo.ate])
   const sit = useSituacoes(ctx.empresa)
   const [busca, setBusca] = useState('')
   const [sel, setSel] = useState<Set<number>>(new Set())
@@ -371,7 +481,7 @@ function ConfigSituacoes({ ctx, cfg, onSalvo, onFechar }: { ctx: Contexto; cfg: 
       </div>
 
       <div className="acoes" style={{ marginTop: 12, justifyContent: 'space-between' }}>
-        <label className="pequeno">Pedidos dos últimos <input type="number" min={1} max={365} value={dias} onChange={(e) => setDias(Number(e.target.value) || 30)} style={{ width: 70 }} /> dias</label>
+        <label className="pequeno">Período padrão da lista: últimos <input type="number" min={1} max={365} value={dias} onChange={(e) => setDias(Number(e.target.value) || 30)} style={{ width: 70 }} /> dias</label>
         <div className="acoes">
           {alterado && <span className="mudo pequeno">Alterações não salvas</span>}
           <button type="button" className="sec" onClick={onFechar}>Cancelar</button>

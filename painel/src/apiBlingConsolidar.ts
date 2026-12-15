@@ -27,6 +27,13 @@ export interface PedidoDetalhe extends Omit<PedidoBling, 'itens'> { tem_nota: bo
 export interface Lote { lote: string; criado_em: string; clientes: number; pedidos: number; total: number; por_estado: Record<string, number> }
 export interface CfgConsolidacao { situacoes_origem: number[]; dias: number; situacao_agrupado_id: number | null; situacao_consolidado_id: number | null }
 export interface SituacaoBling { id: number; nome: string; herdada: number | null }
+// período de pesquisa dos pedidos (datas AAAA-MM-DD); null = padrão da configuração
+export interface Periodo { de: string | null; ate: string | null }
+export interface ProgressoItem {
+  id: string; contato: string; estado: EstadoConsolidacao; erro: string | null; origens: number
+  etapa: 'conferir' | 'gravar' | null; feito: number | null; total: number | null; inicio: string | null; em: string | null
+}
+export interface Progresso { agora: string; itens: ProgressoItem[] }
 
 export const ESTADO_CONS: Record<EstadoConsolidacao, string> = {
   simulado: 'Simulado', conferido: 'Conferido no Bling', aprovado: 'Aprovado', criado: 'Criando…',
@@ -34,11 +41,13 @@ export const ESTADO_CONS: Record<EstadoConsolidacao, string> = {
 }
 
 export const apiBlingConsolidar = {
-  fila: (empresa: string, dias: number | null) => rpc<ClienteFila[]>('bling_agrupar_fila', { p_empresa: empresa, p_dias: dias }),
-  simular: (empresa: string, contatos: number[] | null, dias: number | null) =>
-    rpc<{ lote: string | null; clientes: number; pedidos: number }>('bling_consolidar_simular', { p_empresa: empresa, p_contatos: contatos, p_dias: dias }),
-  pedidosCliente: (empresa: string, contato: number, consolidacao: string | null) =>
-    rpc<PedidoDetalhe[]>('bling_agrupar_pedidos_cliente', { p_empresa: empresa, p_contato: contato, p_consolidacao: consolidacao }),
+  fila: (empresa: string, per: Periodo) => rpc<ClienteFila[]>('bling_agrupar_fila', { p_empresa: empresa, p_dias: null, p_de: per.de, p_ate: per.ate }),
+  simular: (empresa: string, contatos: number[] | null, per: Periodo) =>
+    rpc<{ lote: string | null; clientes: number; pedidos: number }>('bling_consolidar_simular', { p_empresa: empresa, p_contatos: contatos, p_dias: null, p_de: per.de, p_ate: per.ate }),
+  pedidosCliente: (empresa: string, contato: number, consolidacao: string | null, per: Periodo = { de: null, ate: null }) =>
+    rpc<PedidoDetalhe[]>('bling_agrupar_pedidos_cliente', { p_empresa: empresa, p_contato: contato, p_consolidacao: consolidacao, p_de: per.de, p_ate: per.ate }),
+  // andamento da conferência/gravação, gravado pela Edge Function a cada pedido (0099g)
+  progresso: (empresa: string, lote: string) => rpc<Progresso>('bling_consolidar_progresso', { p_empresa: empresa, p_lote: lote }),
   removerOrigens: (empresa: string, consolidacao: string, blingIds: number[] | null) =>
     rpc<{ tirados: number; restam: number; descartada: boolean }>('bling_consolidar_remover_origens', { p_empresa: empresa, p_consolidacao: consolidacao, p_bling_ids: blingIds }),
   lotes: (empresa: string) => rpc<Lote[]>('bling_consolidar_lotes', { p_empresa: empresa }),
