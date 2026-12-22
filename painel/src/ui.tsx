@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { AbaContexto } from './abas'
+import { codigoLido } from './codigoEtiqueta'
 
 export function useCarregar<T>(fn: () => Promise<T>, deps: unknown[]) {
   const [dados, setDados] = useState<T | null>(null)
@@ -87,7 +88,8 @@ export function Busca({ valor, onMudar, placeholder }: { valor: string; onMudar:
   avisar.current = onMudar
   useEffect(() => {
     if (local === emitido.current) return // nada novo digitado: não emite
-    const t = setTimeout(() => { emitido.current = local; avisar.current(local) }, 300)
+    // link do QR da etiqueta bipado na busca vira o código da unidade
+    const t = setTimeout(() => { const v = codigoLido(local); emitido.current = v; if (v !== local) setLocal(v); avisar.current(v) }, 300)
     return () => clearTimeout(t)
   }, [local])
   // mudança vinda de fora (ex.: "Limpar filtros") reescreve o campo; o eco do que o próprio usuário digitou é ignorado

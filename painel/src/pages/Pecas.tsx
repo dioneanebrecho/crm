@@ -7,7 +7,8 @@ import GradeDados, { type Coluna } from '../GradeDados'
 import { fmtMargem, margemBruta } from '../rentabilidade'
 import { Abas, Busca, Campo, Formulario, LimparFiltros, Modal, Paginacao, Selo, useCarregar, Vazio, Titulo } from '../ui'
 import { useEstadoTela } from '../abas'
-import { Barras, Qr, conteudoQr, imprimirEtiquetas, qrApontaParaUrl } from '../etiquetas'
+import { consultarPeca } from '../apiConsulta'
+import { etiquetaHtml, imprimirRolo, larguraDoRolo, LIMITES, MEDIDAS_PADRAO, normalizarMedidas, qrLegivel, RODAPE_PADRAO, type MedidasRolo } from '../etiquetaRolo'
 import { reduzirFoto } from '../fotos'
 import { GRUPOS_TAMANHO, tamLabel } from '../tamanhos'
 import { apiGrades, ehPadrao, sugerirLocal, tamanhoPorBling, TIPOS_PADRAO, useTiposGrade, type Atributos, type GradeAtributo, type ProdutoBlingSugerido, type ResultadoVinculo, type TipoGrade } from '../apiGrades'
@@ -45,7 +46,7 @@ export default function Pecas({ ctx }: { ctx: Contexto }) {
     <section>
       <div className="topo">
         <div>
-          <Titulo ajuda={<>Cadastro das peças vendidas: dados, grade de tamanhos, unidades em estoque (cada uma com QR e código de barras próprios), fotos e histórico de campanhas.</>}>Peças</Titulo>
+          <Titulo ajuda={<>Cadastro das peças vendidas: dados, grade de tamanhos, unidades em estoque (cada uma com o seu QR), fotos e histórico de campanhas.</>}>Peças</Titulo>
         </div>
         {ctx.podeCatalogo && <button onClick={() => setForm(true)}>+ Nova peça</button>}
       </div>
@@ -333,7 +334,7 @@ function PecaForm({ ctx, peca, onFechar, onSalvo }: { ctx: Contexto; peca: PecaE
             {!novo && <p className="sub">Trocar o tipo não altera os tamanhos que a peça já tem; os detalhes do tipo anterior deixam de valer.</p>}
             {novo && tipo && tipo.controla_tamanho && (<>
               <h4 className="subtitulo">Tamanhos e estoque</h4>
-              <p className="sub">Marque os tamanhos que a peça tem. Cada unidade física ganha um código único, com QR e código de barras para a etiqueta.</p>
+              <p className="sub">Marque os tamanhos que a peça tem. Cada unidade física ganha um código único, com QR para a etiqueta.</p>
               <div className="chips">{valoresTipo.map((x) => (
                 <button key={x.valor} type="button" className={x.valor in grade ? 'chip sel' : 'chip'} aria-pressed={x.valor in grade} onClick={() => alternar(x.valor)}>{x.rotulo}</button>))}</div>
               {tamanhosEscolhidos.length > 0 && ctx.podeUnidade && (
@@ -437,13 +438,13 @@ function PecaDetalheModal({ ctx, id, abaInicial, onFechar }: { ctx: Contexto; id
             { id: 'dados', rotulo: 'Dados' },
             { id: 'grade', rotulo: 'Grade e estoque', contagem: dados.variacoes.length },
             { id: 'fotos', rotulo: 'Fotos', contagem: fotos.length },
-            { id: 'etiquetas', rotulo: 'Etiquetas (QR e barras)', contagem: unidadesTotal },
+            { id: 'etiquetas', rotulo: 'Etiquetas (QR)', contagem: unidadesTotal },
             { id: 'campanhas', rotulo: 'Campanhas' },
           ]} />
           {aba === 'dados' && <DadosAba ctx={ctx} dados={dados} tipo={tipo} onEditar={() => setAcao('editar')} onVincular={() => setAcao('vinculo')} onDesvincular={async () => { await apiGrades.vincular(ctx.empresa, id, null); recarregar() }} />}
           {aba === 'grade' && <GradeAba ctx={ctx} dados={dados} tipo={tipo} onNovoTamanho={() => setAcao('variacao')} onUnidades={(va) => setAcao({ unidades: va })} onMedidas={(va) => setAcao({ medidas: va })} />}
           {aba === 'fotos' && <FotosAba ctx={ctx} peca={id} fotosIniciais={fotos} onMudou={recarregar} />}
-          {aba === 'etiquetas' && <EtiquetasAba dados={dados} irParaGrade={() => setAba('grade')} />}
+          {aba === 'etiquetas' && <EtiquetasAba empresa={ctx.empresa} dados={dados} irParaGrade={() => setAba('grade')} />}
           {aba === 'campanhas' && <CampanhasAba ctx={ctx} peca={id} />}
           {acao === 'editar' && <PecaForm ctx={ctx} peca={{ ...dados.peca }} onFechar={() => setAcao(null)} onSalvo={() => { setAcao(null); recarregar() }} />}
           {acao === 'vinculo' && <VinculoBlingForm ctx={ctx} peca={id} onFechar={() => setAcao(null)} onSalvo={() => { setAcao(null); recarregar() }} />}
@@ -587,51 +588,78 @@ function FotosAba({ ctx, peca, fotosIniciais, onMudou }: { ctx: Contexto; peca: 
   )
 }
 
-// ---------------------------------------------------------------- Etiquetas: QR e código de barras por unidade
-function EtiquetasAba({ dados, irParaGrade }: { dados: PecaDetalhe; irParaGrade: () => void }) {
-  const unidades = dados.variacoes.flatMap((va) => va.unidades.map((u) => ({ ...u, tamanho: va.tamanho })))
+// ---------------------------------------------------------------- Etiquetas: QR por unidade, no tamanho do rolo da loja
+const CAMPOS_ROLO: { k: keyof MedidasRolo; rotulo: string; passo: number }[] = [
+  { k: 'largura', rotulo: 'Largura da etiqueta (mm)', passo: 0.5 }, { k: 'altura', rotulo: 'Altura da etiqueta (mm)', passo: 0.5 },
+  { k: 'colunas', rotulo: 'Etiquetas por linha', passo: 1 }, { k: 'vao', rotulo: 'Vão entre colunas (mm)', passo: 0.5 },
+  { k: 'margem', rotulo: 'Sobra em cada lateral (mm)', passo: 0.5 },
+  { k: 'ajusteX', rotulo: 'Mover para a direita (mm)', passo: 0.5 }, { k: 'ajusteY', rotulo: 'Mover para baixo (mm)', passo: 0.5 },
+]
+const textoMedidas = (m: MedidasRolo) => Object.fromEntries(CAMPOS_ROLO.map((c) => [c.k, String(m[c.k])])) as Record<keyof MedidasRolo, string>
+
+function EtiquetasAba({ empresa, dados, irParaGrade }: { empresa: string; dados: PecaDetalhe; irParaGrade: () => void }) {
+  const unidades = dados.variacoes.flatMap((va) => va.unidades.map((u) => ({ ...u, tamanho: va.tamanho, variacao: va.id })))
   const [sel, setSel] = useState<Set<string>>(() => new Set(unidades.filter((u) => u.estado === 'disponivel').map((u) => u.id)))
   const [erro, setErro] = useState<string | null>(null)
+  // o tamanho pode ter preço próprio, diferente do da peça: sem confirmar o preço no banco, a etiqueta não é impressa
+  const comUnidade = dados.variacoes.filter((va) => va.unidades.length > 0)
+  const precos = useCarregar(async () => Object.fromEntries(await Promise.all(comUnidade.map(async (va) =>
+    [va.id, (await consultarPeca(empresa, va.unidades[0].codigo))?.preco ?? null] as const))), [empresa, dados])
+  const chaveRodape = `etq_rodape_${empresa}`
+  const [rodape, setRodape] = useState(() => { try { return localStorage.getItem(chaveRodape) ?? RODAPE_PADRAO } catch { return RODAPE_PADRAO } })
+  useEffect(() => { try { localStorage.setItem(chaveRodape, rodape) } catch { /* sem armazenamento */ } }, [chaveRodape, rodape])
+  // as medidas do rolo ficam guardadas neste navegador, que é o do computador ligado à impressora
+  const chave = `etq_rolo_${empresa}`
+  const [campos, setCampos] = useState(() => {
+    try { return textoMedidas(normalizarMedidas(JSON.parse(localStorage.getItem(chave) ?? 'null'))) } catch { return textoMedidas(MEDIDAS_PADRAO) }
+  })
+  const medidas = useMemo(() => normalizarMedidas(Object.fromEntries(Object.entries(campos).map(([k, v]) => [k, v.replace(',', '.')]))), [campos])
+  useEffect(() => { try { localStorage.setItem(chave, JSON.stringify(medidas)) } catch { /* sem armazenamento */ } }, [chave, medidas])
   if (unidades.length === 0) {
-    return <Vazio titulo="Sem unidades ainda" texto="Cada unidade física ganha um código único, com QR e código de barras para a etiqueta. Crie as unidades na aba Grade e estoque."
+    return <Vazio titulo="Sem unidades ainda" texto="Cada unidade física ganha um código único, com QR para a etiqueta. Crie as unidades na aba Grade e estoque."
                   acao={<button className="sec" onClick={irParaGrade}>Ir para Grade e estoque</button>} />
   }
   const marcar = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
+  const etiqueta = (u: { codigo: string; tamanho: string; variacao: string }) => {
+    const preco = precos.dados?.[u.variacao]
+    return { codigo: u.codigo, titulo: dados.peca.nome, tamanho: tamLabel(u.tamanho), preco: preco == null ? null : brl(preco) }
+  }
+  const legivel = qrLegivel(unidades[0].codigo, medidas)
   const imprimir = () => {
     setErro(null)
-    const preco = dados.peca.preco_tabela != null ? brl(dados.peca.preco_tabela) : null
-    const lista = unidades.filter((u) => sel.has(u.id)).map((u) => ({ codigo: u.codigo, titulo: dados.peca.nome, tamanho: tamLabel(u.tamanho), preco, marca: dados.peca.marca }))
+    const lista = unidades.filter((u) => sel.has(u.id)).map(etiqueta)
     if (lista.length === 0) return setErro('Marque pelo menos uma unidade.')
-    if (!imprimirEtiquetas(lista)) setErro('O navegador bloqueou a janela de impressão. Libere pop-ups para este endereço e tente de novo.')
+    if (!imprimirRolo(lista, medidas, rodape)) setErro('O navegador bloqueou a janela de impressão. Libere pop-ups para este endereço e tente de novo.')
   }
   return (
     <div>
       <div className="acoes-topo" style={{ marginTop: 0 }}>
-        <button onClick={imprimir} disabled={sel.size === 0}>Imprimir {sel.size} etiqueta{sel.size === 1 ? '' : 's'}</button>
+        <button onClick={imprimir} disabled={sel.size === 0 || !precos.dados || !!precos.erro}>Imprimir {sel.size} etiqueta{sel.size === 1 ? '' : 's'}</button>
         <button className="sec" onClick={() => setSel(new Set(unidades.map((u) => u.id)))}>Marcar todas</button>
         <button className="sec" onClick={() => setSel(new Set())}>Limpar</button>
       </div>
-      <p className="sub">
-        {qrApontaParaUrl
-          ? 'O QR de cada unidade abre a página pública da peça. O código de barras (Code 128) leva o código único da unidade.'
-          : 'O QR e o código de barras (Code 128) levam o código único da unidade, que serve para bipar na venda da loja física e na reserva da live. Quando a página pública da peça existir, o QR passa a abrir essa página.'}
-        {' '}Etiqueta de 60 × 40 mm, uma por página.
-      </p>
+      <p className="sub">Ao ler o QR com a câmera do celular, abre a ficha da peça com marca, grade, preço, características e fotos (pede o login do painel). O mesmo QR serve para bipar na Expedição e nos Pedidos.</p>
+      <details className="etq-medidas">
+        <summary>Medidas do rolo: {medidas.largura} × {medidas.altura} mm, {medidas.colunas} por linha</summary>
+        <div className="etq-medidas-campos">
+          {CAMPOS_ROLO.map((c) => (
+            <Campo key={c.k} rotulo={c.rotulo}><input type="number" step={c.passo} min={LIMITES[c.k][0]} max={LIMITES[c.k][1]} value={campos[c.k]}
+              onChange={(e) => { const v = e.target.value; setCampos((x) => ({ ...x, [c.k]: v })) }} onBlur={() => setCampos(textoMedidas(medidas))} /></Campo>
+          ))}
+          <Campo rotulo="Aviso no rodapé"><input value={rodape} maxLength={40} onChange={(e) => setRodape(e.target.value)} /></Campo>
+        </div>
+        <p className="sub">Papel no driver da impressora: <strong>{larguraDoRolo(medidas).toLocaleString('pt-BR')} × {medidas.altura.toLocaleString('pt-BR')} mm</strong>. Imprima em escala 100% e sem margens.{' '}
+          <button type="button" className="link" onClick={() => setCampos(textoMedidas(MEDIDAS_PADRAO))}>Voltar ao padrão</button></p>
+      </details>
+      {precos.erro && <div className="erro" role="alert">Não foi possível confirmar o preço da etiqueta: {precos.erro}</div>}
+      {!legivel && <div className="erro" role="alert">Nesta medida o QR fica pequeno demais para o celular ler bem. Use uma etiqueta maior.</div>}
       {erro && <div className="erro" role="alert">{erro}</div>}
       <div className="etq-grade">
         {unidades.map((u) => (
           <label key={u.id} className={sel.has(u.id) ? 'etq sel' : 'etq'}>
             <input type="checkbox" checked={sel.has(u.id)} onChange={() => marcar(u.id)} aria-label={`Selecionar ${u.codigo}`} />
-            <div className="etq-corpo">
-              <Qr valor={u.codigo} tam={96} />
-              <div className="etq-info">
-                <strong>Tam. {tamLabel(u.tamanho)}</strong>
-                <Selo estado={u.estado} />
-                <span className="mudo" title={conteudoQr(u.codigo)}>{u.local_nome}</span>
-              </div>
-            </div>
-            <Barras valor={u.codigo} largura={200} altura={34} />
-            <code className="etq-cod">{u.codigo}</code>
+            <div className="etq-info"><Selo estado={u.estado} /><span className="mudo">{u.local_nome}</span></div>
+            <div className="etq-previa" role="img" aria-label={`Etiqueta ${u.codigo}`} dangerouslySetInnerHTML={{ __html: etiquetaHtml(etiqueta(u), medidas, rodape) }} />
           </label>
         ))}
       </div>
@@ -754,7 +782,7 @@ function UnidadesForm({ ctx, detalhe, variacao, onFechar, onSalvo }: { ctx: Cont
         <Formulario onCancelar={onFechar} enviarRotulo="Criar unidades"
                     onEnviar={async () => { await api.criarUnidades(ctx.empresa, variacao, local || ativos[0].id, Number(qtd), obs); onSalvo() }}>
           <div className="grade2">
-            <Campo rotulo="Quantidade" dica="De 1 a 200. Cada unidade ganha um código único, com QR e código de barras.">
+            <Campo rotulo="Quantidade" dica="De 1 a 200. Cada unidade ganha um código único, com QR para a etiqueta.">
               <input type="number" min={1} max={200} value={qtd} onChange={(e) => setQtd(e.target.value)} required autoFocus />
             </Campo>
             <Campo rotulo="Local de estoque">

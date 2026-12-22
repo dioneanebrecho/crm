@@ -1,6 +1,6 @@
 # Manual do painel Ane Brechó
 
-Documentação v0.15.2 · atualizada em 22/12/2026. Gerado de src/ajuda/conteudo.ts; não edite este arquivo à mão.
+Documentação v0.16.0 · atualizada em 22/12/2026. Gerado de src/ajuda/conteudo.ts; não edite este arquivo à mão.
 
 ## Início
 
@@ -102,6 +102,8 @@ Documentação v0.15.2 · atualizada em 22/12/2026. Gerado de src/ajuda/conteudo
 
 **Dicas**
 
+- Na aba Etiquetas (QR) da peça você imprime direto do navegador, no tamanho do rolo da loja. Confira as medidas do rolo antes da primeira impressão; elas ficam guardadas naquele computador.
+- Ler o QR com a câmera do celular abre a ficha da peça com marca, grade, preço, características e fotos. É preciso estar com o login do painel.
 - Use a foto de capa para a peça ser reconhecida na live e na vitrine.
 - O custo vem da nota de entrada; o preço sai da margem mínima configurada — confira antes de publicar.
 - Categoria, marca e condição ajudam os filtros, os relatórios e as campanhas de itens semelhantes.

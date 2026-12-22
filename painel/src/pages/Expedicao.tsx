@@ -5,6 +5,7 @@ import { ABERTOS, apiExpedicao, ESTADO_EXP, SITUACAO_TITULO, type Conferencia, t
 import { brl, hora } from '../apiVendas'
 import { Abas, Campo, Formulario, Modal, useCarregar, Vazio, Titulo } from '../ui'
 import { Roteiro } from '../roteiro'
+import { codigoLido } from '../codigoEtiqueta'
 import { bipeErro, bipeOk, LeitorCodigo } from '../LeitorCodigo'
 import { criarDemoExpedicao } from './expedicaoDemo'
 import BlingConsolidar from './BlingConsolidar'
@@ -228,7 +229,7 @@ function PainelConferencia({ ctx, fonte, demo, podeSim, expedicaoId, onEscolher,
 
   // o mesmo caminho serve para três entradas: digitar, coletor com leitor laser (digita e manda Enter) e câmera
   async function processar(bruto: string) {
-    const c = bruto.trim()
+    const c = codigoLido(bruto).trim()
     if (!c || ocupado) return
     setErro(null); setOk(null); setOcupado(true)
     try {

@@ -858,3 +858,19 @@ table tr.sel > td { background: var(--card2); }
 .linha-form input:not([type='date']) { flex: 1 1 220px; }
 .aviso-texto { color: var(--aviso); font-weight: 600; }
 .erro-texto { color: var(--erro); font-weight: 600; }
+
+/* ===== Etiqueta de peça (rolo) e consulta aberta pelo QR ===== */
+.etq-previa { justify-self: start; border-radius: 6px; overflow: hidden; max-width: 100%; border: 1px solid var(--borda); }
+.etq-medidas { margin: 0 0 .9rem; } .etq-medidas summary { cursor: pointer; font-weight: 600; }
+.etq-medidas-campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: .7rem; margin: .7rem 0 .4rem; }
+.consulta { min-height: 100vh; max-width: 900px; margin: 0 auto; padding: 1rem; }
+.consulta-topo { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; }
+.consulta-marca { display: flex; align-items: center; gap: .6rem; } .consulta-marca img { border-radius: 50%; }
+.consulta-corpo { display: grid; gap: 1.2rem; }
+.consulta-foto { display: block; width: 100%; max-height: 70vh; object-fit: contain; border-radius: 12px; background: var(--card2); }
+.consulta-minis { display: flex; gap: .5rem; overflow-x: auto; margin-top: .5rem; }
+.consulta-minis button { flex: none; padding: 0; border: 2px solid transparent; border-radius: 8px; background: none; overflow: hidden; }
+.consulta-minis button.ativa { border-color: var(--marca); } .consulta-minis img { display: block; width: 60px; height: 72px; object-fit: cover; }
+.consulta-semfoto { margin: 0; padding: 1.4rem; text-align: center; color: var(--mudo); background: var(--card2); border-radius: 12px; }
+.consulta-preco { font-size: 1.7rem; font-weight: 700; margin: .2rem 0 1rem; } .consulta-desc { white-space: pre-line; }
+@media (min-width: 760px) { .consulta-corpo:has(.consulta-fotos) { grid-template-columns: 1fr 1fr; } }

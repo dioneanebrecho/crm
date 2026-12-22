@@ -18,6 +18,8 @@ import NotasBling from './pages/NotasBling'
 import Parceiros from './pages/Parceiros'
 import Conhecimento from './pages/Conhecimento'
 import Assistente, { esquecerAssistente } from './pages/Assistente'
+import ConsultaPeca from './ConsultaPeca'
+import { codigoDoEndereco } from './codigoEtiqueta'
 import Etiquetas from './pages/Etiquetas'
 import Vendas from './pages/Vendas'
 import Expedicao from './pages/Expedicao'
@@ -118,6 +120,7 @@ const tipoConvite = new URLSearchParams(location.hash.slice(1)).get('tipo') === 
 const ERRO_CONVITE = 'O link do convite expirou ou já foi usado. Peça um novo convite a quem convidou você.'
 
 export default function App() {
+  const [consulta, setConsulta] = useState(() => codigoDoEndereco(location.hash))   // QR da etiqueta: #p=<código da unidade>
   const [sessao, setSessao] = useState<Session | null | undefined>(undefined)
   const [recuperando, setRecuperando] = useState(() => !!codigoConvite || ['recovery', 'invite'].includes(new URLSearchParams(location.hash.slice(1)).get('type') ?? ''))
   const [conviteLink] = useState(() => !!codigoConvite || new URLSearchParams(location.hash.slice(1)).get('type') === 'invite')
@@ -138,9 +141,15 @@ export default function App() {
     })
     return () => data.subscription.unsubscribe()
   }, [])
+  useEffect(() => {
+    const h = () => { const c = codigoDoEndereco(location.hash); if (c) setConsulta(c) }
+    window.addEventListener('hashchange', h)
+    return () => window.removeEventListener('hashchange', h)
+  }, [])
   if (!configurado) return <Aviso titulo="Configuração ausente" texto="Defina VITE_SUPABASE_URL e VITE_SUPABASE_PUBLISHABLE_KEY (veja .env.example)." />
   if (sessao === undefined || validando) return <div className="centro"><p className="sub">Carregando…</p></div>
   if (sessao && recuperando) return <NovaSenha convite={conviteLink} onConcluir={() => setRecuperando(false)} />
+  if (sessao && consulta) return <ConsultaPeca codigo={consulta} onFechar={() => { history.replaceState(null, '', location.pathname); setConsulta(null) }} />
   return sessao ? <TourProvider><Painel /></TourProvider> : <Login />
 }
 

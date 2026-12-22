@@ -19,7 +19,7 @@ export interface Verbete {
   passos: PassoTour[]  // tutorial guiado da tela
 }
 
-export const VERSAO_DOC = '0.15.2'
+export const VERSAO_DOC = '0.16.0'
 export const ATUALIZADO_EM = '2026-12-22'
 
 // escopo da tela aberta (só o painel visível responde aos seletores)
@@ -33,6 +33,8 @@ export const AJUDA: Record<string, Verbete> = {
     casoDeUso:
       'Chegou um lote novo: você cadastra a peça, define a grade (P, M, G), informa o custo pela nota de entrada e o preço com a margem mínima. Ao salvar com grade, o painel oferece gerar as etiquetas com QR e número curto.',
     dicas: [
+      'Na aba Etiquetas (QR) da peça você imprime direto do navegador, no tamanho do rolo da loja. Confira as medidas do rolo antes da primeira impressão; elas ficam guardadas naquele computador.',
+      'Ler o QR com a câmera do celular abre a ficha da peça com marca, grade, preço, características e fotos. É preciso estar com o login do painel.',
       'Use a foto de capa para a peça ser reconhecida na live e na vitrine.',
       'O custo vem da nota de entrada; o preço sai da margem mínima configurada — confira antes de publicar.',
       'Categoria, marca e condição ajudam os filtros, os relatórios e as campanhas de itens semelhantes.',

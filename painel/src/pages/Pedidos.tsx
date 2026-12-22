@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useEstadoTela } from '../abas'
 import type { Contexto } from '../App'
+import { codigoLido } from '../codigoEtiqueta'
 import { apiParceiros, type EnderecoParceiro, type ParceiroLinha } from '../api'
 import { brl, hora } from '../apiVendas'
 import {
@@ -94,12 +95,13 @@ function EscolherPeca({ ctx, onEscolher, ocupado }: { ctx: Contexto; onEscolher:
   useEffect(() => { campo.current?.focus() }, [])
   const buscar = async (e?: FormEvent) => {
     e?.preventDefault(); setErro(null)
-    if (texto.trim().length < 2) return
+    const alvo = codigoLido(texto).trim()
+    if (alvo.length < 2) return
     try {
-      const r = await apiPedidos.buscarPecas(ctx.empresa, texto.trim())
+      const r = await apiPedidos.buscarPecas(ctx.empresa, alvo)
       setAchados(r)
       // bipe do código exato com uma unidade livre: adiciona direto
-      const exato = r.filter((p) => p.unidade_id && (p.unidade?.toUpperCase() === texto.trim().toUpperCase() || p.sku.toUpperCase() === texto.trim().toUpperCase()))
+      const exato = r.filter((p) => p.unidade_id && (p.unidade?.toUpperCase() === alvo.toUpperCase() || p.sku.toUpperCase() === alvo.toUpperCase()))
       if (exato.length === 1) { onEscolher(exato[0]); setTexto(''); setAchados(null) }
     } catch (x) { setErro((x as Error).message) }
   }
