@@ -8,6 +8,7 @@ import { Roteiro } from '../roteiro'
 import { bipeErro, bipeOk, LeitorCodigo } from '../LeitorCodigo'
 import { criarDemoExpedicao } from './expedicaoDemo'
 import BlingConsolidar from './BlingConsolidar'
+import BlingEnvios from './BlingEnvios'
 
 const PASSOS = [
   { id: 'montou', texto: <>Na aba <strong>A montar</strong>, clique em <strong>Montar envio</strong> na Mariana Costa (3 peças pagas em momentos diferentes viram um envio só).</> },
@@ -25,8 +26,8 @@ const PASSOS = [
 // Expedição (pedidos 048 e 049): cada peça é paga na hora; aqui os pedidos pagos da mesma pessoa e endereço viram UM envio,
 // a equipe confere as peças bipando o código de barras, o frete é definido (ou grátis) e cobrado à parte,
 // o custo da postagem vira contas a pagar, e o envio sai com o código de rastreio.
-type Aba = 'pendentes' | 'conferencia' | 'andamento' | 'enviadas' | 'bling'
-const FILTRO: Record<Aba, string | null> = { pendentes: null, conferencia: null, andamento: null, enviadas: 'enviada', bling: null }
+type Aba = 'pendentes' | 'conferencia' | 'andamento' | 'enviadas' | 'bling_envio' | 'bling'
+const FILTRO: Record<Aba, string | null> = { pendentes: null, conferencia: null, andamento: null, enviadas: 'enviada', bling_envio: null, bling: null }
 
 export default function Expedicao({ ctx, abrir }: { ctx: Contexto; abrir?: (id: string, q?: string) => void }) {
   const pode = ctx.perm === null ? ctx.papeis.some((p) => ['superadmin', 'admin', 'gestor', 'suporte', 'expedicao'].includes(p)) : ctx.perm.envios === 'editar'
@@ -95,9 +96,10 @@ export default function Expedicao({ ctx, abrir }: { ctx: Contexto; abrir?: (id: 
         { id: 'conferencia', rotulo: 'Conferência', contagem: aConferir.length },
         { id: 'andamento', rotulo: 'Em andamento', contagem: abertas.dados?.length },
         { id: 'enviadas', rotulo: 'Enviadas' },
-        ...(demo ? [] : [{ id: 'bling' as Aba, rotulo: 'Pedidos do Bling' }])]} />
+        ...(demo ? [] : [{ id: 'bling_envio' as Aba, rotulo: 'Pedido no Bling' }, { id: 'bling' as Aba, rotulo: 'Pedidos do Bling (provisório)' }])]} />
 
       {aba === 'bling' && !demo && <BlingConsolidar ctx={ctx} />}
+      {aba === 'bling_envio' && !demo && <BlingEnvios ctx={ctx} />}
 
       {aba === 'pendentes' && (pend.erro ? <div className="erro">{pend.erro}</div> : !pend.dados ? <p className="mudo">Carregando…</p>
         : pend.dados.length === 0 ? <Vazio titulo="Nada para montar" texto="Quando uma peça é paga, o pedido aparece aqui agrupado por cliente e endereço." />

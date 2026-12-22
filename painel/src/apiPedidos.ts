@@ -103,3 +103,34 @@ export const apiPedidos = {
   lerSaldosBling: (empresa: string) => funcao<{ lidos: number; restam: boolean }>('bling-saldos', { empresa }),
   gerarUnidades: (empresa: string, local: string) => rpc<{ unidades_criadas: number; variacoes_sem_saldo_lido: number }>('bling_gerar_unidades', { p_empresa: empresa, p_local: local }),
 }
+
+// Fase 2 (0101a): um pedido no Bling por envio, criado quando a conferência termina e só depois de aprovado na tela.
+export type EstadoBlingEnvio = 'aguardando_aprovacao' | 'aprovado' | 'enviando' | 'criado' | 'erro' | 'cancelado'
+export const ESTADO_BLING_ENVIO: Record<EstadoBlingEnvio, { rotulo: string; selo: string }> = {
+  aguardando_aprovacao: { rotulo: 'Aguardando aprovação', selo: 'reservada' },
+  aprovado: { rotulo: 'Aprovado (na fila)', selo: 'disponivel' },
+  enviando: { rotulo: 'Enviando ao Bling', selo: 'disponivel' },
+  criado: { rotulo: 'Criado no Bling', selo: 'vendida' },
+  erro: { rotulo: 'Erro', selo: 'baixada' },
+  cancelado: { rotulo: 'Descartado', selo: 'devolvida' },
+}
+export interface BlingEnvio {
+  expedicao_id: string; envio: number | null; envio_estado: string; cliente: string | null; estado: EstadoBlingEnvio; total: number | null
+  alertas: string[]; corpo: { numeroLoja?: string; itens?: { codigo: string; descricao: string; valor: number; quantidade: number; produto?: { id: number } }[]
+    transporte?: { frete?: number }; desconto?: { valor: number }; contato?: { id: number } }
+  situacao_desejada: string | null; situacao_aplicada: string | null; bling_pedido_id: number | null; bling_numero: number | null
+  erro: string | null; aprovado_em: string | null; enviado_em: string | null; criado_em: string
+}
+export interface CfgBlingPedido {
+  ativo: boolean; loja_id: number | null; vendedor_id: number | null; frete_por_conta: number; observacao: string | null
+  situacoes: { chave: string; situacao_bling_id: number | null; rotulo: string | null }[]
+}
+export const apiBlingEnvio = {
+  listar: (empresa: string, estado?: string) => rpc<BlingEnvio[]>('bling_envios', { p_empresa: empresa, p_estado: estado ?? null }),
+  atualizarPrevia: (empresa: string, expedicao: string) => rpc<null>('bling_envio_atualizar_previa', { p_empresa: empresa, p_expedicao: expedicao }),
+  aprovar: (empresa: string, expedicao: string) => rpc<null>('bling_envio_aprovar', { p_empresa: empresa, p_expedicao: expedicao }),
+  descartar: (empresa: string, expedicao: string) => rpc<null>('bling_envio_descartar', { p_empresa: empresa, p_expedicao: expedicao }),
+  cfg: (empresa: string) => rpc<CfgBlingPedido>('cfg_bling_pedido_obter', { p_empresa: empresa }),
+  salvarCfg: (empresa: string, d: Partial<Omit<CfgBlingPedido, 'situacoes'>>) => rpc<null>('cfg_bling_pedido_salvar', { p_empresa: empresa, p_dados: d }),
+  processar: (empresa: string) => funcao<{ criados: number; situacoes: number; erros: string[] }>('bling-pedidos-worker', { empresa }),
+}

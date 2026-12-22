@@ -54,3 +54,7 @@ verify_jwt = false
 # Saldo do Bling das variações que viraram Peças (0100e): chamada pelo painel com o JWT do usuário.
 [functions.bling-saldos]
 verify_jwt = true
+
+# Fase 2 (0101a): cria no Bling o pedido do envio aprovado na tela; chamada pelo painel com o JWT (admin/gestor).
+[functions.bling-pedidos-worker]
+verify_jwt = true
