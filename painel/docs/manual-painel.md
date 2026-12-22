@@ -1,6 +1,6 @@
 # Manual do painel Ane Brechó
 
-Documentação v0.15.0 · atualizada em 26/11/2026. Gerado de src/ajuda/conteudo.ts; não edite este arquivo à mão.
+Documentação v0.15.1 · atualizada em 22/12/2026. Gerado de src/ajuda/conteudo.ts; não edite este arquivo à mão.
 
 ## Início
 
@@ -105,6 +105,7 @@ Documentação v0.15.0 · atualizada em 26/11/2026. Gerado de src/ajuda/conteudo
 - Use a foto de capa para a peça ser reconhecida na live e na vitrine.
 - O custo vem da nota de entrada; o preço sai da margem mínima configurada — confira antes de publicar.
 - Categoria, marca e condição ajudam os filtros, os relatórios e as campanhas de itens semelhantes.
+- A categoria é escolhida entre os grupos de produto. Para criar ou renomear um grupo, use a tela Grupos de produto.
 
 **Tutorial guiado**
 

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, brl, data, numero, type PecaLinha, type Local, type OpcaoCadastro, type PecaDetalhe } from '../api'
 import { apiCampanhas, apiFotos, normalizarFotos, type Campanha, type Foto } from '../apiCatalogo'
+import { apiGrupos } from '../apiGrupos'
+import { ComboBusca, type OpcaoCombo } from '../ComboBusca'
 import GradeDados, { type Coluna } from '../GradeDados'
 import { fmtMargem, margemBruta } from '../rentabilidade'
 import { Abas, Busca, Campo, Formulario, LimparFiltros, Modal, Paginacao, Selo, useCarregar, Vazio, Titulo } from '../ui'
@@ -172,18 +174,23 @@ function CampoSugestao({ rotulo, id, valor, opcoes, onMudar, placeholder }: { ro
 
 // ---------------------------------------------------------------- Formulário (nova peça com grade, ou edição dos dados)
 interface PecaEditavel { id: string; codigo: string; nome: string; descricao: string | null; categoria: string | null; marca: string | null
-                         condicao: 'nova' | 'usada'; custo: number | null; preco_tabela: number | null; tipo_grade_id?: string | null; atributos?: Atributos }
+                         condicao: 'nova' | 'usada'; custo: number | null; preco_tabela: number | null; tipo_grade_id?: string | null; atributos?: Atributos
+                         grupo_id?: string | null; grupo_caminho?: string | null; grupo_sugerido?: { id: string; caminho: string } | null }
 type AbaForm = 'dados' | 'grade' | 'bling'
 
 function PecaForm({ ctx, peca, onFechar, onSalvo }: { ctx: Contexto; peca: PecaEditavel | null; onFechar: () => void; onSalvo: (id: string, aba: AbaPeca) => void }) {
   const novo = !peca
   const [aba, setAba] = useState<AbaForm>('dados')
   const [v, setV] = useState({
-    codigo: peca?.codigo ?? '', nome: peca?.nome ?? '', descricao: peca?.descricao ?? '', categoria: peca?.categoria ?? '',
+    codigo: peca?.codigo ?? '', nome: peca?.nome ?? '', descricao: peca?.descricao ?? '', grupo_id: peca?.grupo_id ?? '',
     marca: peca?.marca ?? '', condicao: peca?.condicao ?? 'nova',
     custo: peca?.custo != null ? String(peca.custo).replace('.', ',') : '', preco: peca?.preco_tabela != null ? String(peca.preco_tabela).replace('.', ',') : '',
   })
-  const categorias = useCarregar(() => api.categorias(ctx.empresa), [ctx.empresa])
+  // A categoria da peça é o grupo de produto (o mesmo cadastro da tela Grupos de produto e da entrada de compra).
+  const grupos = useCarregar(() => apiGrupos.grupos(ctx.empresa), [ctx.empresa])
+  const opcoesGrupo = useMemo<OpcaoCombo[]>(() => (grupos.dados ?? []).filter((g) => g.analitico && (g.ativo || g.id === peca?.grupo_id))
+    .map((g) => ({ valor: g.id, rotulo: `${g.caminho_nome}${g.ativo ? '' : ' (inativo)'}` })).sort((a, b) => a.rotulo.localeCompare(b.rotulo, 'pt-BR')), [grupos.dados, peca?.grupo_id])
+  const sugestaoGrupo = !v.grupo_id && peca?.grupo_sugerido && opcoesGrupo.some((o) => o.valor === peca.grupo_sugerido?.id) ? peca.grupo_sugerido : null
   const marcas = useCarregar(() => api.marcas(ctx.empresa), [ctx.empresa])
   const [arquivos, setArquivos] = useState<File[]>([])
   const tg = useTiposGrade(ctx.empresa)
@@ -229,7 +236,7 @@ function PecaForm({ ctx, peca, onFechar, onSalvo }: { ctx: Contexto; peca: PecaE
     const falta = faltando(defsPeca, attrs)
     if (falta.length) { setAba('grade'); throw new Error(`Informe: ${falta.join(', ')}.`) }
     const p = progresso.current
-    const id = await api.salvarPeca(ctx.empresa, { id: peca?.id ?? p.peca, ...v, categoria: nomeExistente(v.categoria, categorias.dados), marca: nomeExistente(v.marca, marcas.dados) })
+    const id = await api.salvarPeca(ctx.empresa, { id: peca?.id ?? p.peca, ...v, marca: nomeExistente(v.marca, marcas.dados) })
     p.peca = id
     const real = !!escolhidoId && !ehPadrao(escolhidoId)
     if (!p.grade && (real || peca?.tipo_grade_id)) {
@@ -285,7 +292,13 @@ function PecaForm({ ctx, peca, onFechar, onSalvo }: { ctx: Contexto; peca: PecaE
             </div>
             <Campo rotulo="Nome da peça" dica="Como a cliente vai ver. Ex.: Vestido midi floral"><input value={v.nome} onChange={set('nome')} /></Campo>
             <div className="grade2">
-              <CampoSugestao rotulo="Categoria" id="lista-categorias" valor={v.categoria} opcoes={categorias.dados ?? []} placeholder="Vestido, blusa, saia…" onMudar={(t) => setV((x) => ({ ...x, categoria: t }))} />
+              <div>
+                <Campo rotulo="Categoria (grupo de produto)" dica={grupos.erro ? `Não foi possível carregar os grupos: ${grupos.erro}` : undefined}>
+                  <ComboBusca opcoes={opcoesGrupo} valor={v.grupo_id} limite={500} desabilitado={!grupos.dados} ariaLabel="Categoria (grupo de produto)"
+                    placeholder={grupos.dados || grupos.erro ? 'Escolha ou digite para buscar…' : 'Carregando…'} onEscolher={(id) => setV((x) => ({ ...x, grupo_id: id }))} />
+                </Campo>
+                {sugestaoGrupo && <p className="sub">Sugestão da classificação automática: {sugestaoGrupo.caminho}. <button type="button" className="link" onClick={() => setV((x) => ({ ...x, grupo_id: sugestaoGrupo.id }))}>Usar</button></p>}
+              </div>
               <CampoSugestao rotulo="Marca" id="lista-marcas" valor={v.marca} opcoes={marcas.dados ?? []} onMudar={(t) => setV((x) => ({ ...x, marca: t }))} />
             </div>
             <Campo rotulo="Descrição"><textarea value={v.descricao} onChange={set('descricao')} rows={2} placeholder="Medidas, tecido, detalhes e defeitos" /></Campo>
@@ -454,7 +467,7 @@ function DadosAba({ ctx, dados, tipo, onEditar, onVincular, onDesvincular }: { c
         {ctx.veRentabilidade && <div><dt>Custo</dt><dd>{brl(p.custo)}</dd></div>}
         {ctx.veRentabilidade && <div><dt>Margem bruta</dt><dd>{m == null ? '—' : <span className={m <= 0 ? 'texto-erro' : ''}>{pct(m)}</span>}</dd></div>}
         <div><dt>Condição</dt><dd>{p.condicao === 'nova' ? 'Nova' : 'Usada'}</dd></div>
-        <div><dt>Categoria</dt><dd>{p.categoria ?? '—'}</dd></div>
+        <div><dt>Categoria</dt><dd>{p.grupo_caminho ?? p.categoria ?? '—'}</dd></div>
         <div><dt>Marca</dt><dd>{p.marca ?? '—'}</dd></div>
         <div><dt>Tipo de grade</dt><dd>{tipo?.nome ?? '—'}</dd></div>
         {(tipo?.atributos ?? []).filter((a) => a.nivel === 'peca').map((a) => {

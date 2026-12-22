@@ -19,8 +19,8 @@ export interface Verbete {
   passos: PassoTour[]  // tutorial guiado da tela
 }
 
-export const VERSAO_DOC = '0.15.0'
-export const ATUALIZADO_EM = '2026-11-26'
+export const VERSAO_DOC = '0.15.1'
+export const ATUALIZADO_EM = '2026-12-22'
 
 // escopo da tela aberta (só o painel visível responde aos seletores)
 const T = '.aba-painel:not([hidden])'
@@ -36,6 +36,7 @@ export const AJUDA: Record<string, Verbete> = {
       'Use a foto de capa para a peça ser reconhecida na live e na vitrine.',
       'O custo vem da nota de entrada; o preço sai da margem mínima configurada — confira antes de publicar.',
       'Categoria, marca e condição ajudam os filtros, os relatórios e as campanhas de itens semelhantes.',
+      'A categoria é escolhida entre os grupos de produto. Para criar ou renomear um grupo, use a tela Grupos de produto.',
     ],
     passos: [
       { titulo: 'Peças', texto: 'Esta é a tela de cadastro das peças. Tudo começa aqui: é a peça que vira unidade física, etiqueta e item de venda na live.' },

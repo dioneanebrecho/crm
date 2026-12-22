@@ -17,7 +17,8 @@ export interface UnidadeDet { id: string; codigo: string; estado: string; local_
 export interface PecaDetalhe {
   peca: { id: string; codigo: string; nome: string; descricao: string | null; categoria: string | null; marca: string | null
           condicao: 'nova' | 'usada'; custo: number | null; preco_tabela: number | null; fotos?: unknown; atualizado_em: string
-          tipo_grade_id?: string | null; atributos?: Record<string, string | number>; bling_produto_id?: number | null }
+          tipo_grade_id?: string | null; atributos?: Record<string, string | number>; bling_produto_id?: number | null
+          grupo_id?: string | null; grupo_caminho?: string | null; grupo_sugerido?: { id: string; caminho: string } | null }
   bling?: { bling_id: number; codigo: string | null; nome: string | null; situacao: string | null } | null
   variacoes: { id: string; tamanho: string; codigo: string; atributos?: Record<string, string | number>; bling_variacao_id?: number | null; unidades: UnidadeDet[] }[]
 }
@@ -77,12 +78,11 @@ export const api = {
     rpc<PecaLinha[]>('listar_pecas', { p_empresa: empresa, p_busca: nulo(busca), p_limite: limite, p_offset: offset }),
   peca: (empresa: string, id: string) => rpc<PecaDetalhe>('obter_peca', { p_empresa: empresa, p_peca: id }),
   // Listas sugeridas no formulário (migration 0024). Enquanto ela não existir, a lista vem vazia e o campo continua aceitando texto livre.
-  categorias: (empresa: string) => listaOpcional('listar_categorias', empresa),
   marcas: (empresa: string) => listaOpcional('listar_marcas', empresa),
-  salvarPeca: (empresa: string, d: { id?: string; codigo: string; nome: string; descricao: string; categoria: string; marca: string
+  salvarPeca: (empresa: string, d: { id?: string; codigo: string; nome: string; descricao: string; grupo_id: string; marca: string
                                     condicao: string; custo: string; preco: string }) =>
     rpc<string>('salvar_peca', { p_empresa: empresa, p_codigo: d.codigo, p_nome: d.nome, p_id: d.id ?? null, p_descricao: nulo(d.descricao),
-      p_categoria: nulo(d.categoria), p_marca: nulo(d.marca), p_condicao: d.condicao, p_custo: numero(d.custo), p_preco_tabela: numero(d.preco) }),
+      p_grupo: nulo(d.grupo_id), p_marca: nulo(d.marca), p_condicao: d.condicao, p_custo: numero(d.custo), p_preco_tabela: numero(d.preco) }),
   salvarVariacao: (empresa: string, peca: string, tamanho: string) =>
     rpc<string>('salvar_variacao', { p_empresa: empresa, p_peca: peca, p_tamanho: tamanho }),
   criarUnidades: (empresa: string, variacao: string, local: string, quantidade: number, obs: string) =>
