@@ -11,6 +11,9 @@ let empresaEstado = ''
 export const definirEmpresaEstado = (id: string) => { empresaEstado = id }
 const chave = (c: string) => `ane.f.${empresaEstado}.${c}`
 
+/** Grava o valor que useEstadoTela(nome) vai ler ao montar (atalho de outra tela para uma tela ainda fechada). */
+export const gravarEstadoTela = (nome: string, valor: unknown) => { try { localStorage.setItem(chave(nome), JSON.stringify(valor)) } catch { /* sem armazenamento */ } }
+
 /** Como useState, mas lembra o valor no navegador (por empresa e tela). `forcar` (ex.: atalho de outra tela) vence o valor lembrado. */
 export function useEstadoTela<T>(nome: string, inicial: T, forcar?: T) {
   const [valor, setValor] = useState<T>(() => {

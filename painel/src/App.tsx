@@ -266,6 +266,14 @@ function Painel() {
   useEffect(() => { if (atalho && atalho.aba !== aba) setAtalho(null) }, [aba, atalho])
   // a antiga tela Clientes virou Parceiros (pedido 046): atalhos antigos para "clientes" abrem Parceiros
   const abrir = (id: string, q?: string) => { const alvo = id === 'clientes' ? 'parceiros' : id === 'contas_receber' || id === 'contas_pagar' ? 'movimentacao_financeira' : id; setAtalho(q ? { aba: alvo, q, n: Date.now() } : null); ativar(alvo as Aba) }
+  // outra tela pede para abrir uma aba (ex.: Peças › Inventário abre a sessão na tela Recebimento)
+  const abrirRef = useRef(abrir)
+  abrirRef.current = abrir
+  useEffect(() => {
+    const h = (e: Event) => { const id = (e as CustomEvent<string>).detail; if (id) abrirRef.current(id) }
+    window.addEventListener('ane:abrir-aba', h)
+    return () => window.removeEventListener('ane:abrir-aba', h)
+  }, [])
   const [permMapa, setPermMapa] = useState<{ empresa: string; perm: Record<string, NivelTela> | null } | null>(null)
   const [versaoPerm, setVersaoPerm] = useState(0)
   const empresaAtualId = me.dados ? (me.dados.empresas.find((e) => e.id === empresaId) ?? me.dados.empresas[0])?.id : undefined

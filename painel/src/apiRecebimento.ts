@@ -1,11 +1,12 @@
 import { funcao, rpc } from './api'
 import { supabase } from './supabase'
 import { reduzirFoto } from './fotos'
+import { gravarEstadoTela } from './abas'
 
 // Recebimento físico: a peça chega na mão, é bipada (código de barras da etiqueta do fabricante) ou fotografada,
 // ganha cadastro, preço e etiqueta na hora. Funções api.recebimento_* e api.fornecedor_* das migrations 0099a e 0099b.
 
-export type Cenario = 'xml' | 'simbolica' | 'sem_nota'
+export type Cenario = 'xml' | 'simbolica' | 'sem_nota' | 'inventario'
 export type StatusRecebimento = 'aberta' | 'capturada' | 'conciliada' | 'cancelada'
 export type StatusCaptura = 'capturada' | 'revisada' | 'etiquetada' | 'conciliada' | 'descartada'
 export type FontePreco = 'etiqueta' | 'planilha' | 'site' | 'manual'
@@ -66,6 +67,15 @@ export interface CandidatoSite {
   cores: string[]; tamanhos: string[]; skus: SkuSite[]; fotos: string[]; disponivel: boolean | null
 }
 export interface BuscaSite { termo: string; plataforma: string | null; link_busca: string; candidatos: CandidatoSite[]; aviso: string | null; do_cache?: boolean }
+/** Inventário (0105a): peça já cadastrada achada pelo código da etiqueta antiga, SKU, código de barras, referência ou nome. */
+export interface ItemInventario {
+  peca_id: string; variacao_id: string; peca_codigo: string; variacao_codigo: string; nome: string; marca: string | null
+  grupo_id: string | null; grupo_nome: string | null; tipo_grade_id: string | null; tamanho: string; cor: string | null; condicao: 'nova' | 'usada'
+  referencia_fabricante: string | null; preco_venda: number | null; preco_original: number | null; custo_unit: number | null
+  exibir_preco_original: boolean | null; fotos: unknown[]; unidades_disponiveis: number; conferidas_nesta: number
+}
+export interface BuscaInventario { modo: 'unidade' | 'variacao' | 'codigo_barras' | 'peca' | 'nome' | 'vazio'; itens: ItemInventario[] }
+export interface Divergencia { variacao_id: string; variacao_codigo: string; nome: string; tamanho: string; contadas: number; nao_encontradas: number; codigos_nao_encontrados: string[] }
 export interface LinhaCatalogo { referencia?: string; codigo_barras?: string; nome?: string; cor?: string; tamanho?: string; preco?: string; url?: string }
 
 const e = (empresa: string) => ({ p_empresa: empresa })
@@ -78,7 +88,7 @@ export const apiRecebimento = {
   catalogoImportar: (empresa: string, parceiro: string, linhas: LinhaCatalogo[], substituir: boolean) =>
     rpc<{ importadas: number }>('fornecedor_catalogo_importar', { ...e(empresa), p_parceiro: parceiro, p_linhas: linhas, p_substituir: substituir }),
 
-  abrir: (empresa: string, dados: { fornecedor_parceiro_id: string | null; cenario: Cenario; local_id?: string | null; qtd_caixas?: number | null; observacao?: string | null; liberar_venda_antes_conciliar?: boolean }) =>
+  abrir: (empresa: string, dados: { fornecedor_parceiro_id: string | null; fornecedor_nome?: string | null; cenario: Cenario; local_id?: string | null; qtd_caixas?: number | null; observacao?: string | null; liberar_venda_antes_conciliar?: boolean }) =>
     rpc<Recebimento>('recebimento_abrir', { ...e(empresa), p_dados: dados }),
   atualizar: (empresa: string, id: string, dados: Record<string, unknown>) => rpc<Recebimento>('recebimento_atualizar', { ...e(empresa), p_recebimento: id, p_dados: dados }),
   listar: (empresa: string, status: string | null) => rpc<RecebimentoResumo[]>('recebimento_listar', { ...e(empresa), p_status: status || null }),
@@ -92,13 +102,16 @@ export const apiRecebimento = {
 
   salvarCaptura: (empresa: string, id: string, captura: string | null, dados: DadosCaptura) =>
     rpc<Captura>('recebimento_salvar_captura', { ...e(empresa), p_recebimento: id, p_captura: captura, p_dados: dados }),
-  etiquetar: (empresa: string, captura: string) => rpc<Captura & { unidade_ids?: string[]; ja_etiquetada?: boolean }>('recebimento_etiquetar', { ...e(empresa), p_captura: captura }),
+  etiquetar: (empresa: string, captura: string) => rpc<Captura & { unidade_ids?: string[]; ja_etiquetada?: boolean; adotadas?: number; criadas?: number }>('recebimento_etiquetar', { ...e(empresa), p_captura: captura }),
   descartar: (empresa: string, captura: string) => rpc<Captura>('recebimento_descartar_captura', { ...e(empresa), p_captura: captura }),
   estornar: (empresa: string, captura: string, motivo: string) => rpc<Captura>('recebimento_estornar_captura', { ...e(empresa), p_captura: captura, p_motivo: motivo }),
   liberarVenda: (empresa: string, id: string) => rpc<{ unidades_liberadas: number }>('recebimento_liberar_venda', { ...e(empresa), p_recebimento: id }),
   finalizar: (empresa: string, id: string) => rpc<unknown>('recebimento_finalizar', { ...e(empresa), p_recebimento: id }),
   reabrir: (empresa: string, id: string) => rpc<unknown>('recebimento_reabrir', { ...e(empresa), p_recebimento: id }),
   cancelar: (empresa: string, id: string) => rpc<unknown>('recebimento_cancelar', { ...e(empresa), p_recebimento: id }),
+  inventarioBuscar: (empresa: string, texto: string, recebimento: string | null) =>
+    rpc<BuscaInventario>('inventario_buscar', { ...e(empresa), p_texto: texto, p_recebimento: recebimento }),
+  inventarioDivergencias: (empresa: string, recebimento: string) => rpc<Divergencia[]>('inventario_divergencias', { ...e(empresa), p_recebimento: recebimento }),
   /** Edge Function recebimento-site: procura o modelo no site do fabricante configurado no fornecedor. */
   buscarSite: (empresa: string, parceiro: string, termo: string) => funcao<BuscaSite>('recebimento-site', { empresa, parceiro, termo }),
 }
@@ -130,4 +143,14 @@ export function linkFabricante(site: string | null | undefined, plataforma: Plat
   const base = /^https?:\/\//i.test(site) ? site.replace(/\/+$/, '') : `https://${site.replace(/\/+$/, '')}`
   if (plataforma === 'tray' && termo.trim()) return `${base}/loja/busca.php?palavra_busca=${encodeURIComponent(termo.trim())}`
   return base
+}
+
+/** Botão "Inventário" (tela Peças): retoma o inventário aberto mais recente ou abre um novo, e mostra a sessão na tela Recebimento. */
+export async function abrirInventario(empresa: string): Promise<void> {
+  const abertos = await apiRecebimento.listar(empresa, 'aberta')
+  const id = abertos.find((r) => r.cenario === 'inventario')?.id
+    ?? (await apiRecebimento.abrir(empresa, { fornecedor_parceiro_id: null, cenario: 'inventario' })).id
+  gravarEstadoTela('recebimento.aberto', id)
+  window.dispatchEvent(new CustomEvent('ane:recebimento-abrir', { detail: id }))
+  window.dispatchEvent(new CustomEvent('ane:abrir-aba', { detail: 'recebimento' }))
 }

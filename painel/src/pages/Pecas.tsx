@@ -9,6 +9,7 @@ import { Abas, Busca, Campo, Formulario, LimparFiltros, Modal, Paginacao, Selo, 
 import { useEstadoTela } from '../abas'
 import { consultarPeca } from '../apiConsulta'
 import LerEtiqueta from '../LerEtiqueta'
+import { abrirInventario } from '../apiRecebimento'
 import { etiquetaHtml, imprimirRolo, larguraDoRolo, LIMITES, MEDIDAS_PADRAO, normalizarMedidas, qrLegivel, RODAPE_PADRAO, type MedidasRolo } from '../etiquetaRolo'
 import { reduzirFoto } from '../fotos'
 import { GRUPOS_TAMANHO, tamLabel } from '../tamanhos'
@@ -28,6 +29,15 @@ export default function Pecas({ ctx }: { ctx: Contexto }) {
   const [form, setForm] = useState(false)
   const [aberta, setAberta] = useState<{ id: string; aba: AbaPeca } | null>(null)
   const total = dados?.[0]?.total ?? 0
+  // Inventário: contagem das peças já cadastradas na tela Recebimento (cenário inventário). Mesmo nível de acesso do Recebimento.
+  const nivelRec = ctx.perm === null ? 'editar' : (ctx.perm['recebimento'] ?? ctx.perm['entrada_compra'])
+  const podeInventario = nivelRec === 'editar' && ctx.papeis.some((p) => ['superadmin', 'admin', 'gestor', 'rentabilidade', 'expedicao'].includes(p))
+  const [abrindoInv, setAbrindoInv] = useState(false)
+  const [erroInv, setErroInv] = useState<string | null>(null)
+  const inventario = async () => {
+    setErroInv(null); setAbrindoInv(true)
+    try { await abrirInventario(ctx.empresa) } catch (e) { setErroInv((e as Error).message) } finally { setAbrindoInv(false) }
+  }
   const colunas = useMemo<Coluna<PecaLinha>[]>(() => [
     { id: 'foto', titulo: 'Foto', texto: () => '', largura: 52, simples: true, somar: false, render: (p) => <Miniatura url={p.foto_capa} nome={p.nome} /> },
     { id: 'codigo', titulo: 'Código', texto: (p) => p.codigo, render: (p) => <code>{p.codigo}</code> },
@@ -49,8 +59,12 @@ export default function Pecas({ ctx }: { ctx: Contexto }) {
         <div>
           <Titulo ajuda={<>Cadastro das peças vendidas: dados, grade de tamanhos, unidades em estoque (cada uma com o seu QR), fotos e histórico de campanhas.</>}>Peças</Titulo>
         </div>
-        {ctx.podeCatalogo && <button onClick={() => setForm(true)}>+ Nova peça</button>}
+        <div style={{ display: 'flex', gap: '.5rem', flexWrap: 'wrap' }}>
+          {podeInventario && <button className="sec" disabled={abrindoInv} onClick={() => void inventario()} title="Contar as peças da loja: bipe a etiqueta, confira a quantidade e imprima a etiqueta nova">📋 {abrindoInv ? 'Abrindo…' : 'Inventário'}</button>}
+          {ctx.podeCatalogo && <button onClick={() => setForm(true)}>+ Nova peça</button>}
+        </div>
       </div>
+      {erroInv && <div className="erro" role="alert">{erroInv}</div>}
       <div className="filtros">
         <Busca valor={busca} onMudar={(v) => { if (v !== busca) { setOffset(0); setBusca(v) } }} placeholder="Buscar por código, nome, marca ou categoria" />
         <LerEtiqueta onLer={(c) => { setOffset(0); setBusca(c) }} />
