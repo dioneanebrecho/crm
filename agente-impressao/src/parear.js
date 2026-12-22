@@ -1,11 +1,11 @@
 /**
- * Pareamento do agente com a painel do Ane Brecho (aba Etiquetas > Agentes) (modo "--parear").
+ * Pareamento do agente com o CRM da Ane Brecho (modo "--parear").
  *
  * Fluxo (estilo "codigo de TV"):
  *  1. Gera um segredo aleatorio NESTE PC e envia so o SHA-256 dele.
- *  2. O servidor devolve um codigo curto (ex.: K7QF-29XM), valido por 15 min.
- *  3. Um admin/supervisor da empresa digita o codigo em
- *     Configuracoes > Impressoras > Agentes de impressao > Aprovar.
+ *  2. O servidor devolve um codigo curto (ex.: K7QF-29XM), valido por 30 min.
+ *  3. Um administrador ou gestor digita o codigo em
+ *     Etiquetas e impressao > Computadores > Autorizar.
  *     A aprovacao amarra este agente a empresa (CNPJ) de quem aprovou.
  *  4. Ao detectar a aprovacao, grava credencial.dat (DPAPI) e sai com codigo 0.
  *
@@ -70,10 +70,10 @@ async function parear({ forcar = false } = {}) {
     console.log(`  |   CODIGO DE PAREAMENTO:  ${formatarCodigo(r.codigo)}   |`);
     console.log('  +--------------------------------------+');
     console.log('');
-    console.log('  Na painel do Ane Brecho (aba Etiquetas > Agentes), com um usuario admin ou supervisor');
-    console.log('  da empresa correta, abra:');
-    console.log('    Configuracoes > Impressoras > Agentes de impressao');
-    console.log('  e clique em "Aprovar agente" informando o codigo acima.');
+    console.log('  No CRM (painel da Ane Brecho), entre com um usuario administrador ou gestor');
+    console.log('  e abra:');
+    console.log('    Etiquetas e impressao > Computadores');
+    console.log('  Digite o codigo acima, de um nome a este computador e clique em "Autorizar".');
     console.log('');
     console.log(`  Computador: ${os.hostname()}`);
     console.log(`  Valido ate: ${expiraEm.toLocaleTimeString('pt-BR')}`);
@@ -94,7 +94,7 @@ async function parear({ forcar = false } = {}) {
         salvarCredencial(credencial);
         console.log('');
         console.log('');
-        console.log(`  APROVADO! Agente "${st.nome}" vinculado a empresa: ${st.nome_empresa || '-'}`);
+        console.log(`  APROVADO! Computador autorizado.`);
         console.log('  Credencial gravada e protegida neste computador.');
         console.log('');
         return 0;

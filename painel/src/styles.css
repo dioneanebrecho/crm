@@ -891,3 +891,9 @@ table tr.sel > td { background: var(--card2); }
 .consulta-grade li.lida { outline: 2px solid var(--marca); } .filtros .leitor { flex: 1 0 100%; }
 @media (max-width: 480px) { .topbar { padding: 0 10px; gap: 8px; } .topbar-acoes { gap: 5px; } .topbar-acoes .so-largo { display: none; } }
 @media (max-width: 759px) { .consulta-foto { max-height: 32vh; } }
+
+/* Para onde imprimir: impressoras da loja, este navegador ou depois */
+.etq-destino { display: inline-flex; align-items: center; gap: .45rem; font-size: .9rem; min-width: 0; }
+.etq-destino > span { white-space: nowrap; color: var(--mudo); }
+.etq-destino select { min-width: 0; max-width: 100%; }
+@media (max-width: 640px) { .acoes-topo:has(.etq-destino) { flex-wrap: wrap; } .etq-destino { display: flex; flex: 1 0 100%; width: 100%; } .etq-destino select { flex: 1; min-height: 44px; } }

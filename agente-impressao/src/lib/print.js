@@ -12,7 +12,7 @@ const { print } = require('pdf-to-printer');
  * com "node src/index.js" (modo dev), mas quebra no executavel unico gerado
  * com pkg: o __dirname interno aponta para dentro do snapshot, de onde nao
  * da pra executar um .exe. Nesse caso o instalador deixa uma copia de
- * SumatraPDF.exe do lado do zstock-print-agent.exe, e apontamos pra ela
+ * SumatraPDF.exe do lado do ane-print-agent.exe, e apontamos pra ela
  * explicitamente via a opcao sumatraPdfPath (suportada nativamente pelo
  * pdf-to-printer para isso).
  */
@@ -34,25 +34,28 @@ const ORIENTACOES = ['portrait', 'landscape'];
  * usava "shrink" + o papel padrao do driver. Numa termica 80x60 isso girava a
  * etiqueta 90 graus e reduzia para ~75% (texto/barras serrilhados). Agora:
  *  - escala: 'noscale' por padrao (tamanho real do PDF, sem reamostrar);
- *  - orientacao: so e forcada se a impressora estiver cadastrada com
- *    portrait/landscape ('auto' deixa o driver decidir);
+ *  - papel e orientacao: ver opcoesSumatra;
  *  - monochrome: termica nao tem cor, evita meio-tom no texto.
- * O TAMANHO do papel continua vindo do driver - por isso os "Padroes de
- * impressao" da impressora (Propriedades > Avancado) precisam ter o tamanho
- * da etiqueta (ver LEIA-ME.txt).
+ * O papel com a medida da etiqueta precisa existir no driver (ver LEIA-ME.txt).
  */
 async function imprimirWindows(pdfPath, nomeImpressora, copias = 1, opcoes = {}) {
-  const escala = ESCALAS.includes(opcoes.escala) ? opcoes.escala : 'noscale';
-  const orientacao = ORIENTACOES.includes(opcoes.orientacao) ? opcoes.orientacao : undefined;
-  await print(pdfPath, {
-    printer: nomeImpressora,
+  const paperKind = opcoes.papel ? await acharPapel(nomeImpressora, opcoes.papel) : undefined;
+  await print(pdfPath, { printer: nomeImpressora, silent: true, sumatraPdfPath: resolveSumatraPath(), ...opcoesSumatra(copias, opcoes, paperKind) });
+}
+
+/**
+ * Com o papel conhecido, a orientacao acompanha o formato da pagina. O SumatraPDF 3.4 deita toda pagina mais larga que alta
+ * quando o driver esta em "retrato" (a etiqueta sairia girada 90 graus); "landscape" cancela esse giro e o PDF sai como esta.
+ */
+function opcoesSumatra(copias, opcoes, paperKind) {
+  const { papel } = opcoes;
+  return {
     copies: Math.max(1, copias || 1),
-    silent: true,
-    scale: escala,
-    orientation: orientacao,
+    scale: ESCALAS.includes(opcoes.escala) ? opcoes.escala : 'noscale',
+    orientation: papel ? (papel.largura_mm > papel.altura_mm ? 'landscape' : 'portrait') : ORIENTACOES.includes(opcoes.orientacao) ? opcoes.orientacao : undefined,
     monochrome: true,
-    sumatraPdfPath: resolveSumatraPath(),
-  });
+    paperKind,
+  };
 }
 
 /** Repete o conteudo N vezes (copias) - vale para ZPL e qualquer linguagem de termica. */
@@ -110,7 +113,7 @@ $ErrorActionPreference = 'Stop'
 $src = @"
 using System;
 using System.Runtime.InteropServices;
-public static class ZStockRaw {
+public static class AneRaw {
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
   public class DOCINFO {
     [MarshalAs(UnmanagedType.LPWStr)] public string pDocName;
@@ -132,7 +135,7 @@ public static class ZStockRaw {
       throw new Exception("Impressora '" + printer + "' nao encontrada neste PC (erro " + Marshal.GetLastWin32Error() + ").");
     try {
       DOCINFO di = new DOCINFO();
-      di.pDocName = "ZStock etiqueta";
+      di.pDocName = "Etiqueta Ane Brecho";
       di.pDataType = "RAW";
       if (StartDocPrinter(h, 1, di) == 0) {
         int e = Marshal.GetLastWin32Error();
@@ -151,21 +154,21 @@ public static class ZStockRaw {
 }
 "@
 Add-Type -TypeDefinition $src -Language CSharp
-[ZStockRaw]::Send($env:ZSTOCK_RAW_PRINTER, [System.IO.File]::ReadAllBytes($env:ZSTOCK_RAW_FILE))
+[AneRaw]::Send($env:ANE_RAW_PRINTER, [System.IO.File]::ReadAllBytes($env:ANE_RAW_FILE))
 `;
 
 const PS_RAW_ENCODED = Buffer.from(PS_RAW, 'utf16le').toString('base64');
 
 /**
  * v2.1.1 (29/09/2026): o envio RAW passou a usar o utilitario
- * ZStockRawPrint.exe (C#/.NET 4, 6 KB, instalado ao lado do agente). Na v2.1.0
+ * AneRawPrint.exe (C#/.NET 4, 6 KB, instalado ao lado do agente). Na v2.1.0
  * era via powershell.exe, e no primeiro cliente (PETMATRIZ-PC15) o Windows
  * negou criar o processo do PowerShell a partir do servico ("spawn EPERM" -
  * politica/antivirus). O PowerShell fica so como plano B se o .exe faltar.
  */
 function resolveRawHelper() {
   const base = process.pkg ? path.dirname(process.execPath) : path.resolve(__dirname, '..', '..', 'vendor');
-  const exe = path.join(base, 'ZStockRawPrint.exe');
+  const exe = path.join(base, 'AneRawPrint.exe');
   return fs.existsSync(exe) ? exe : null;
 }
 
@@ -181,14 +184,32 @@ function executar(cmd, args, opts) {
   });
 }
 
-/** Nomes das impressoras instaladas neste PC (para mensagens de erro). '' se nao conseguir. */
+/** Nomes das impressoras instaladas neste PC. Lista vazia se nao conseguir ler. */
 async function listarImpressoras() {
   const helper = resolveRawHelper();
-  if (!helper || process.platform !== 'win32') return '';
+  if (!helper || process.platform !== 'win32') return [];
   try {
-    return (await executar(helper, ['--listar'], { timeout: 15000 })).trim();
+    return (await executar(helper, ['--listar'], { timeout: 15000 })).split(/\r?\n/).map((n) => n.trim()).filter(Boolean);
   } catch {
-    return '';
+    return [];
+  }
+}
+
+/**
+ * Numero do papel do driver que tem a medida da etiqueta. Escolher o papel aqui dispensa mexer nos "Padroes de impressao":
+ * basta o papel existir no driver.
+ */
+async function acharPapel(nomeImpressora, { largura_mm, altura_mm }) {
+  const helper = resolveRawHelper();
+  if (!helper) throw new Error('AneRawPrint.exe nao esta na pasta do agente. Instale o agente de novo.');
+  try {
+    const saida = await executar(helper, ['--papel', nomeImpressora, String(Math.round(largura_mm * 10)), String(Math.round(altura_mm * 10))], { timeout: 20000 });
+    const kind = Number(saida.trim());
+    if (!Number.isInteger(kind) || kind <= 0) throw new Error(`resposta inesperada ao procurar o papel: ${saida.trim()}`);
+    return kind;
+  } catch (err) {
+    if (err.code === 4) throw new Error(`A impressora "${nomeImpressora}" nao tem um papel de ${largura_mm} x ${altura_mm} mm. Crie esse papel no driver. ${err.message}`);
+    throw err;
   }
 }
 
@@ -199,7 +220,7 @@ async function listarImpressoras() {
  * propria impressora e o codigo de barras e gerado por ela - nitido, sem
  * rasterizar PDF.
  */
-async function imprimirRawWindows(conteudo, nomeImpressora, copias = 1, tmpDir = path.join(os.tmpdir(), 'zstock-print-agent'), timeoutMs = 45000) {
+async function imprimirRawWindows(conteudo, nomeImpressora, copias = 1, tmpDir = path.join(os.tmpdir(), 'ane-print-agent'), timeoutMs = 45000) {
   if (process.platform !== 'win32') {
     throw new Error('Impressao RAW (zpl_windows) so funciona no Windows.');
   }
@@ -215,7 +236,7 @@ async function imprimirRawWindows(conteudo, nomeImpressora, copias = 1, tmpDir =
     await executar(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', PS_RAW_ENCODED],
-      { timeout: timeoutMs, env: { ...process.env, ZSTOCK_RAW_PRINTER: nomeImpressora, ZSTOCK_RAW_FILE: arquivo } },
+      { timeout: timeoutMs, env: { ...process.env, ANE_RAW_PRINTER: nomeImpressora, ANE_RAW_FILE: arquivo } },
     );
   } catch (err) {
     throw new Error(`Falha no envio RAW: ${err.message}`);
@@ -224,4 +245,4 @@ async function imprimirRawWindows(conteudo, nomeImpressora, copias = 1, tmpDir =
   }
 }
 
-module.exports = { imprimirWindows, imprimirZplTcp, imprimirRawWindows, listarImpressoras };
+module.exports = { imprimirWindows, imprimirZplTcp, imprimirRawWindows, listarImpressoras, opcoesSumatra };

@@ -8,6 +8,8 @@ import {
   type DestinoFotos,
 } from '../apiRecebimento'
 import { abrirJanelaRolo, configRoloSalva, imprimirNaJanela, imprimirRolo, type Etiqueta } from '../etiquetaRolo'
+import { acompanhar, DEPOIS, enviarDireto, EscolhaImpressora, ImprimirDireto, NAVEGADOR, useDestino } from '../impressaoDireta'
+import type { Impressora } from '../apiImpressao'
 import { tamLabel } from '../tamanhos'
 import { apiGrupos } from '../apiGrupos'
 import { ComboBusca, type OpcaoCombo } from '../ComboBusca'
@@ -67,7 +69,9 @@ const CSS = `
 .rf .sug button { font-size: .8rem; padding: .25rem .55rem; }
 .rf .eco { font-size: .85rem; color: var(--ok); font-weight: 700; }
 .rf .acoes-cap { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .6rem; }
-.rf .acoes-cap .prim { flex: 1 1 220px; padding: .75rem 1rem; font-size: 1.02rem; font-weight: 700; }
+.rf .acoes-cap .prim { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; padding: .75rem 1rem; font-size: 1.02rem; font-weight: 700; }
+.rf .falha-imp { display: flex; gap: .6rem; align-items: center; justify-content: space-between; }
+.rf .falha-imp span { min-width: 0; overflow-wrap: anywhere; } .rf .falha-imp button { flex: none; }
 .rf .fotos { display: flex; gap: .35rem; flex-wrap: wrap; margin-top: .4rem; }
 .rf .fotos .ft { position: relative; }
 .rf .fotos img, .rf .thumb { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid var(--borda); background: var(--card2); display: block; }
@@ -187,13 +191,43 @@ export const tamanhoDoSite = (t: string | null | undefined) => {
   return x === 'U' || x === 'UNICO' || x === 'TAMANHOUNICO' ? 'UNICO' : x.slice(0, 8)
 }
 
-// Etiquetas do rolo: impressas pelo navegador (como na aba Etiquetas da peça), então o banco não registra a impressão.
+// Etiquetas do rolo: enviadas para a impressora da loja (o banco registra) ou impressas pelo navegador (o banco não registra).
 // Este aparelho lembra o que já imprimiu em cada recebimento, para o botão "Imprimir não impressas".
 const chaveImpressas = (rec: string) => `rec_impressas_${rec}`
 function lerImpressas(rec: string): Set<string> { try { return new Set(JSON.parse(lembrar(chaveImpressas(rec)) ?? '[]') as string[]) } catch { return new Set() } }
+function desmarcarImpressas(rec: string, ids: string[]) { const s = lerImpressas(rec); ids.forEach((i) => s.delete(i)); lembrar(chaveImpressas(rec), JSON.stringify([...s])) }
 function marcarImpressas(rec: string, ids: string[]) { const s = lerImpressas(rec); ids.forEach((i) => s.add(i)); lembrar(chaveImpressas(rec), JSON.stringify([...s])) }
 const etiquetasDe = (c: Captura, so?: Set<string>): (Etiqueta & { id: string })[] => c.unidades.filter((u) => !so || so.has(u.id))
   .map((u) => ({ id: u.id, codigo: u.codigo, titulo: c.nome ?? '', tamanho: tamLabel(c.tamanho ?? ''), preco: c.preco_venda == null ? null : brl(c.preco_venda) }))
+/** Imprime as etiquetas que acabaram de nascer. `janela` é a do navegador, aberta no clique. Devolve a frase para o aviso da tela. */
+async function imprimirNovas(empresa: string, rec: string, lista: (Etiqueta & { id: string })[], saida: Saida, janela: Window | null, aoFalhar: (m: string) => void): Promise<string> {
+  const ids = lista.map((x) => x.id)
+  if (saida.impressora) {
+    try {
+      const { lote, texto } = await enviarDireto(empresa, ids, saida.impressora, 'recebimento', 'etiqueta impressa ao salvar no recebimento')
+      marcarImpressas(rec, ids)
+      const nome = saida.impressora.nome
+      // continua a bipagem; se a impressora falhar, a etiqueta volta para “Imprimir não impressas”
+      void acompanhar(empresa, lote).then((s) => { if (s?.status === 'erro') { desmarcarImpressas(rec, ids); aoFalhar(`Não imprimiu em ${nome}: ${s.erro ?? 'erro na impressora'}. Use “Imprimir não impressas”.`) } })
+      return texto
+    } catch (e) { return `A etiqueta não foi enviada: ${msg(e)} Use “Imprimir não impressas”.` }
+  }
+  if (saida.destino === DEPOIS) return 'Etiqueta para imprimir depois (“Imprimir não impressas”).'
+  if (!janela || janela.closed) return BLOQUEADA
+  const { medidas, rodape } = configRoloSalva(empresa)
+  imprimirNaJanela(janela, lista, medidas, rodape); marcarImpressas(rec, ids)
+  return 'Etiqueta enviada para a impressão.'
+}
+interface Saida { destino: string; impressora: Impressora | null }
+const abrirSeNavegador = (s: Saida) => {
+  const w = s.destino === NAVEGADOR ? abrirJanelaRolo() : null
+  w?.document.write('<p style="font-family:sans-serif">Gerando as etiquetas…</p>')
+  return w
+}
+/** Texto do botão de salvar: quem bipa vê para onde a etiqueta vai. */
+const rotuloSalvar = (s: Saida, depois: string) => s.impressora
+  ? `Salvar e imprimir em ${s.impressora.nome}${s.impressora.online === false ? ' (desligada)' : ''}`
+  : s.destino === DEPOIS ? depois : 'Salvar e imprimir'
 /** Imprime já (chamar no clique). Devolve false se o navegador bloqueou a janela. */
 function imprimirAgora(empresa: string, rec: string, lista: (Etiqueta & { id: string })[]): boolean {
   if (!lista.length) return true
@@ -407,13 +441,11 @@ const faltando = (f: Form, inv = false) => [!f.nome.trim() && 'nome', !f.grupo_i
 
 function Sessao({ ctx, id, pode, onVoltar }: { ctx: Contexto; id: string; pode: boolean; onVoltar: () => void }) {
   const r = useCarregar(() => apiRecebimento.obter(ctx.empresa, id), [ctx.empresa, id])
-  // no celular o padrão é não imprimir (a Argox fica no computador); a escolha fica lembrada neste aparelho
-  const [aqui, setAquiEstado] = useState<boolean>(() => {
-    const v = lembrar(`rec_imprimir_aqui_${ctx.empresa}`)
-    return v === null ? !window.matchMedia?.('(pointer: coarse)')?.matches : v === '1'
-  })
-  const setAqui = (v: boolean) => { setAquiEstado(v); lembrar(`rec_imprimir_aqui_${ctx.empresa}`, v ? '1' : '0') }
+  // impressora da loja, este navegador ou depois; a escolha fica lembrada neste aparelho
+  const saida = useDestino(ctx.empresa, { depois: true })
+  const [direto, setDireto] = useState<(Etiqueta & { id: string })[] | null>(null)
   const [versaoImp, setVersaoImp] = useState(0)
+  const [falhaImp, setFalhaImp] = useState<string | null>(null)   // a impressora falhou depois do salvar
   const [editar, setEditar] = useState<Captura | null>(null)
   const [cfgAberta, setCfgAberta] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
@@ -436,7 +468,9 @@ function Sessao({ ctx, id, pode, onVoltar }: { ctx: Contexto; id: string; pode: 
   const jaImpressas = lerImpressas(d.id)
   void versaoImp
   const naoImpressas = ativasCap.filter((c) => c.status === 'etiquetada').flatMap((c) => etiquetasDe(c).filter((e) => !jaImpressas.has(e.id)))
-  const imprimirPendentes = () => { setErro(null); if (!imprimirAgora(ctx.empresa, d.id, naoImpressas)) setErro(BLOQUEADA); setVersaoImp((v) => v + 1) }
+  const noNavegador = (lista: (Etiqueta & { id: string })[]) => { setErro(null); setFalhaImp(null); if (!imprimirAgora(ctx.empresa, d.id, lista)) setErro(BLOQUEADA); setVersaoImp((v) => v + 1) }
+  const imprimir = (lista: (Etiqueta & { id: string })[]) => { if (saida.impressora && lista.length) { setErro(null); setFalhaImp(null); setDireto(lista.slice(0, 200)) } else noNavegador(lista) }
+  const falhouImpressao = (m: string) => { setFalhaImp(m); setVersaoImp((v) => v + 1) }
 
   async function acao(fn: () => Promise<unknown>, ok?: string, pergunta?: string) {
     if (pergunta && !window.confirm(pergunta)) return
@@ -450,18 +484,19 @@ function Sessao({ ctx, id, pode, onVoltar }: { ctx: Contexto; id: string; pode: 
       {inv
         ? <Titulo ajuda={<>Bipe a etiqueta antiga (ou digite o código, a referência ou o nome), confira a quantidade e toque em “Salvar e imprimir”. As unidades que o sistema já tem são conferidas; as que faltam são criadas, já disponíveis. Em “Divergências” aparece o que o sistema tem e não foi contado.</>}>
             Inventário #{d.numero}{d.fornecedor_nome ? ` · ${d.fornecedor_nome}` : ''}</Titulo>
-        : <Titulo ajuda={<>Bipe ou fotografe cada peça. “Salvar e imprimir” grava, cria as unidades e imprime a etiqueta do rolo (mesmo desenho e medidas da aba Etiquetas da peça). No celular, deixe a impressão desligada e imprima depois no computador da Argox com “Imprimir não impressas”.</>}>
+        : <Titulo ajuda={<>Bipe ou fotografe cada peça. “Salvar e imprimir” grava, cria as unidades e imprime a etiqueta do rolo (mesmo desenho e medidas da aba Etiquetas da peça). Em “Imprimir em”, escolha a impressora que está perto de você: funciona também do celular. Sem impressora por perto, escolha “Imprimir depois” e use “Imprimir não impressas”.</>}>
             Recebimento #{d.numero} · {d.fornecedor_nome ?? 'Sem fornecedor'}</Titulo>}
       <div className="resumo-sessao">
         <span className={`st ${STATUS_REC[d.status]?.[1] ?? ''}`}>{STATUS_REC[d.status]?.[0] ?? d.status}</span>
         <span className="cont"><span><strong>{pecas}</strong> peças</span><span><strong>{etiquetadas}</strong> {inv ? 'contadas' : 'etiquetadas'}</span>{pendentes > 0 && <span><strong>{pendentes}</strong> pendentes</span>}</span>
       </div>
       {d.status === 'capturada' && <div className="aviso">{inv ? 'Inventário finalizado' : 'Recebimento finalizado'}. Para capturar mais peças, use “Reabrir” no fim da tela.</div>}
+      {falhaImp && <div className="erro falha-imp" role="alert"><span>{falhaImp}</span><button type="button" className="sec" onClick={() => setFalhaImp(null)}>Fechar</button></div>}
       {capturando && inv && !editar && (
-        <FormInventario ctx={ctx} rec={d} imprimirAqui={aqui}
+        <FormInventario ctx={ctx} rec={d} saida={saida} aoFalharImpressao={falhouImpressao}
           onSalvo={() => { setVersaoImp((v) => v + 1); setVersaoDiv((v) => v + 1); r.recarregar() }} />)}
       {capturando && (!inv || editar) && (
-        <FormCaptura key={editar?.id ?? 'nova'} ctx={ctx} rec={d} imprimirAqui={aqui} editando={editar}
+        <FormCaptura key={editar?.id ?? 'nova'} ctx={ctx} rec={d} saida={saida} aoFalharImpressao={falhouImpressao} editando={editar}
           ultima={d.capturas.find((c) => c.status !== 'descartada' && c.id !== editar?.id) ?? null}
           onSalvo={() => { setEditar(null); setVersaoImp((v) => v + 1); r.recarregar() }} onCancelarEdicao={() => setEditar(null)} />)}
       {inv && <Divergencias ctx={ctx} rec={d} versao={versaoDiv} />}
@@ -472,8 +507,8 @@ function Sessao({ ctx, id, pode, onVoltar }: { ctx: Contexto; id: string; pode: 
         </div>
         {d.liberar_venda_antes_conciliar && <div className="cont" style={{ margin: '.5rem 0' }}><span>venda liberada</span></div>}
         <div className="barra" style={{ margin: 0 }}>
-          <label className="chk" title="Fica lembrado neste aparelho"><input type="checkbox" checked={aqui} onChange={(e) => setAqui(e.target.checked)} /> 🖨 Imprimir ao salvar neste aparelho</label>
-          {naoImpressas.length > 0 && <button className="sec" onClick={imprimirPendentes}>Imprimir não impressas ({naoImpressas.length})</button>}
+          <EscolhaImpressora {...saida} depois />
+          {naoImpressas.length > 0 && <button className="sec" onClick={() => imprimir(naoImpressas)}>Imprimir não impressas ({naoImpressas.length})</button>}
           {d.fornecedor_parceiro_id && <button className="sec" onClick={() => setCfgAberta(true)}>Fornecedor</button>}
           {pode && d.status === 'aberta' && <button disabled={ocupado} onClick={() => void acao(() => apiRecebimento.finalizar(ctx.empresa, id), inv ? 'Inventário finalizado.' : 'Recebimento finalizado.', inv ? 'Finalizar este inventário?' : 'Finalizar a captura deste recebimento?')}>Finalizar</button>}
           {pode && d.status === 'capturada' && <button className="sec" disabled={ocupado} onClick={() => void acao(() => apiRecebimento.reabrir(ctx.empresa, id), 'Recebimento reaberto.')}>Reabrir</button>}
@@ -486,7 +521,11 @@ function Sessao({ ctx, id, pode, onVoltar }: { ctx: Contexto; id: string; pode: 
         {erro && <div className="erro" role="alert">{erro}</div>}
         {info && <div className="aviso ok" role="status">{info}</div>}
       </div>
-      <ListaCapturas ctx={ctx} rec={d} pode={pode} impressas={jaImpressas} onImpresso={() => setVersaoImp((v) => v + 1)} onEditar={(c) => { setEditar(c); window.scrollTo({ top: 0, behavior: 'smooth' }) }} onMudou={r.recarregar} />
+      {direto && saida.impressora && (
+        <ImprimirDireto empresa={ctx.empresa} unidades={direto.map((x) => x.id)} impressora={saida.impressora} origem="recebimento"
+          onFechar={(enviou) => { if (enviou) marcarImpressas(d.id, direto.map((x) => x.id)); setDireto(null); setVersaoImp((v) => v + 1) }}
+          onNavegador={() => { const l = direto; setDireto(null); noNavegador(l) }} />)}
+      <ListaCapturas ctx={ctx} rec={d} pode={pode} impressas={jaImpressas} onImprimir={imprimir} onEditar={(c) => { setEditar(c); window.scrollTo({ top: 0, behavior: 'smooth' }) }} onMudou={r.recarregar} />
       {cfgAberta && d.fornecedor_parceiro_id && (
         <ModalFornecedor ctx={ctx} parceiro={d.fornecedor_parceiro_id} nome={d.fornecedor_nome ?? ''} somenteLeitura={!podeCfg}
           onFechar={() => setCfgAberta(false)} onSalvo={() => { setCfgAberta(false); r.recarregar() }} />)}
@@ -573,8 +612,8 @@ function CartaoNaoEncontrado({ codigo, etq, lendo, onCorrigir, onBuscarSite, onC
 
 /* ───────────── Captura ───────────── */
 
-function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCancelarEdicao }: {
-  ctx: Contexto; rec: Rec; imprimirAqui: boolean; editando: Captura | null; ultima: Captura | null; onSalvo: () => void; onCancelarEdicao: () => void
+function FormCaptura({ ctx, rec, saida, aoFalharImpressao, editando, ultima, onSalvo, onCancelarEdicao }: {
+  ctx: Contexto; rec: Rec; saida: Saida; aoFalharImpressao: (m: string) => void; editando: Captura | null; ultima: Captura | null; onSalvo: () => void; onCancelarEdicao: () => void
 }) {
   const cfg = rec.fornecedor_cfg
   const grupos = useCarregar(() => apiGrupos.grupos(ctx.empresa), [ctx.empresa])
@@ -719,8 +758,7 @@ function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCanc
     if (etiquetar) { const fl = faltando(f, rec.cenario === 'inventario'); if (fl.length) { setErro(`Para gerar a etiqueta, preencha: ${fl.join(', ')}.`); return } }
     else if (!f.codigo.trim() && !f.nome.trim() && f.fotos.length === 0) { setErro('Nada para salvar: leia o código, tire uma foto ou digite o nome.'); return }
     // a janela de impressão precisa nascer no clique; as etiquetas são escritas nela quando o banco devolve as unidades
-    const janela = etiquetar && imprimirAqui ? abrirJanelaRolo() : null
-    if (janela) janela.document.write('<p style="font-family:sans-serif">Gerando as etiquetas…</p>')
+    const janela = etiquetar ? abrirSeNavegador(saida) : null
     setSalvando(true)
     try {
       const dados = paraDados(f)
@@ -731,15 +769,9 @@ function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCanc
       const et = await apiRecebimento.etiquetar(ctx.empresa, c.id)
       const ids = et.unidade_ids?.length ? et.unidade_ids : et.unidades.map((u) => u.id)
       const curtos = et.unidades.map((u) => u.numero_curto).filter((n) => n != null).join(', ')
-      let impresso = ' Etiqueta para imprimir depois (“Imprimir não impressas”).'
-      if (janela && !janela.closed) {
-        const { medidas, rodape } = configRoloSalva(ctx.empresa)
-        const lista = etiquetasDe(et)
-        imprimirNaJanela(janela, lista, medidas, rodape); marcarImpressas(rec.id, lista.map((x) => x.id))
-        impresso = ' Etiqueta enviada para a impressão.'
-      } else if (imprimirAqui) impresso = ` ${BLOQUEADA}`
+      const impresso = await imprimirNovas(ctx.empresa, rec.id, etiquetasDe(et), saida, janela, aoFalharImpressao)
       setF(vazio(cfg)); setSug(null); setPreco(null); setNaoAchado(null); etq.limpar()
-      setAviso(`Captura #${c.seq} etiquetada (${ids.length} unidade(s)${curtos ? `, nº ${curtos}` : ''}).${impresso}`)
+      setAviso(`Captura #${c.seq} etiquetada (${ids.length} unidade(s)${curtos ? `, nº ${curtos}` : ''}). ${impresso}`)
       onSalvo()
     } catch (e) { janela?.close(); bipeErro(); setErro(msg(e)) } finally { setSalvando(false); focarCodigo() }
   }
@@ -852,7 +884,7 @@ function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCanc
       </div>
       {erro && <div className="erro" role="alert">{erro}</div>}
       <div className="acoes-cap">
-        <button type="button" className="prim" disabled={salvando} onClick={() => void salvar(true)}>{salvando ? 'Salvando…' : 'Salvar e imprimir'}</button>
+        <button type="button" className="prim" disabled={salvando} onClick={() => void salvar(true)}>{salvando ? 'Salvando…' : rotuloSalvar(saida, 'Salvar e imprimir depois')}</button>
         <button type="button" className="sec" disabled={salvando} onClick={() => void salvar(false)}>Salvar pendente</button>
         <button type="button" className="sec" disabled={salvando} onClick={limpar}>{editando ? 'Cancelar edição' : 'Limpar'}</button>
       </div>
@@ -874,7 +906,7 @@ const pareceCodigo = (t: string) => /\d/.test(t) && !/\s/.test(t.trim())
 const ehEan = (t: string) => /^\d{8,14}$/.test(t)
 const mesmoTam = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').toUpperCase() === (b ?? '').toUpperCase()
 
-function FormInventario({ ctx, rec, imprimirAqui, onSalvo }: { ctx: Contexto; rec: Rec; imprimirAqui: boolean; onSalvo: () => void }) {
+function FormInventario({ ctx, rec, saida, aoFalharImpressao, onSalvo }: { ctx: Contexto; rec: Rec; saida: Saida; aoFalharImpressao: (m: string) => void; onSalvo: () => void }) {
   const grupos = useCarregar(() => apiGrupos.grupos(ctx.empresa), [ctx.empresa])
   const analiticos = useMemo(() => (grupos.dados ?? []).filter((g) => g.analitico && g.ativo).sort((a, b) => a.caminho_nome.localeCompare(b.caminho_nome, 'pt-BR')), [grupos.dados])
   const opcoesGrupo = useMemo<OpcaoCombo[]>(() => analiticos.map((g) => ({ valor: g.id, rotulo: g.caminho_nome })), [analiticos])
@@ -1050,22 +1082,14 @@ function FormInventario({ ctx, rec, imprimirAqui, onSalvo }: { ctx: Contexto; re
       ...(nova!.ean_site ? { leitura: { ean_site: nova!.ean_site } } : {}),
     }
     if (etq.etq) dados.leitura = { ...(dados.leitura ?? {}), etiqueta: etq.etq }
-    const janela = imprimirAqui ? abrirJanelaRolo() : null
-    if (janela) janela.document.write('<p style="font-family:sans-serif">Gerando as etiquetas…</p>')
+    const janela = abrirSeNavegador(saida)
     setSalvando(true)
     let salva: Captura | null = null
     try {
       salva = await apiRecebimento.salvarCaptura(ctx.empresa, rec.id, null, dados)
       const et = await apiRecebimento.etiquetar(ctx.empresa, salva.id)
       const adot = et.adotadas ?? 0, cri = et.criadas ?? (et.unidades.length - adot)
-      let imp = ''
-      if (janela && !janela.closed) {
-        const { medidas, rodape } = configRoloSalva(ctx.empresa)
-        const lista = etiquetasDe(et)
-        imprimirNaJanela(janela, lista, medidas, rodape); marcarImpressas(rec.id, lista.map((x) => x.id))
-        imp = ' · etiqueta enviada'
-      } else if (imprimirAqui) imp = ' · a janela de impressão foi bloqueada'
-      else imp = ' · imprimir depois'
+      const imp = ' · ' + await imprimirNovas(ctx.empresa, rec.id, etiquetasDe(et), saida, janela, aoFalharImpressao)
       bipeOk()
       setResultado(`${et.nome ?? ''} ${tamLabel(et.tamanho ?? '')}: ${adot} conferida${adot === 1 ? '' : 's'}, ${cri} nova${cri === 1 ? '' : 's'}${imp}`)
       limpar(true)
@@ -1176,7 +1200,7 @@ function FormInventario({ ctx, rec, imprimirAqui, onSalvo }: { ctx: Contexto; re
           </div>
           {ean && <div className="mudo">O código de barras <code>{ean}</code> fica ligado a esta peça.</div>}
           <div className="acoes-cap">
-            <button type="button" className="prim" disabled={salvando} onClick={() => void salvar()}>{salvando ? 'Salvando…' : imprimirAqui ? 'Salvar e imprimir' : 'Salvar contagem'}</button>
+            <button type="button" className="prim" disabled={salvando} onClick={() => void salvar()}>{salvando ? 'Salvando…' : rotuloSalvar(saida, 'Salvar contagem')}</button>
             <button type="button" className="sec" disabled={salvando} onClick={() => limpar()}>Cancelar</button>
           </div>
         </>)}
@@ -1234,8 +1258,8 @@ function Divergencias({ ctx, rec, versao }: { ctx: Contexto; rec: Rec; versao: n
 
 /* ───────────── Capturas da sessão ───────────── */
 
-function ListaCapturas({ ctx, rec, pode, impressas, onImpresso, onEditar, onMudou }: {
-  ctx: Contexto; rec: Rec; pode: boolean; impressas: Set<string>; onImpresso: () => void; onEditar: (c: Captura) => void; onMudou: () => void
+function ListaCapturas({ ctx, rec, pode, impressas, onImprimir, onEditar, onMudou }: {
+  ctx: Contexto; rec: Rec; pode: boolean; impressas: Set<string>; onImprimir: (lista: (Etiqueta & { id: string })[]) => void; onEditar: (c: Captura) => void; onMudou: () => void
 }) {
   const [urls, setUrls] = useState<Record<string, string>>({})
   const [estornar, setEstornar] = useState<Captura | null>(null)
@@ -1284,7 +1308,7 @@ function ListaCapturas({ ctx, rec, pode, impressas, onImpresso, onEditar, onMudo
                 <div className="ac">
                   {pendente && rec.status === 'aberta' && <button className="sec" onClick={() => onEditar(c)}>Editar</button>}
                   {pendente && <button className="sec" onClick={() => void descartar(c)}>Descartar</button>}
-                  {c.unidades.length > 0 && <button className="sec" onClick={() => { setErro(null); if (!imprimirAgora(ctx.empresa, rec.id, etiquetasDe(c))) setErro(BLOQUEADA); onImpresso() }}>{c.unidades.every((u) => impressas.has(u.id)) ? 'Reimprimir' : 'Imprimir'}</button>}
+                  {c.unidades.length > 0 && <button className="sec" onClick={() => onImprimir(etiquetasDe(c))}>{c.unidades.every((u) => impressas.has(u.id)) ? 'Reimprimir' : 'Imprimir'}</button>}
                   {c.status === 'etiquetada' && gestor && <button className="sec" onClick={() => setEstornar(c)}>Estornar</button>}
                 </div>)}
             </div>

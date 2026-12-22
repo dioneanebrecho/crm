@@ -1,5 +1,5 @@
 /**
- * Ane Brecho Print Agent v2
+ * Ane Brecho Print Agent v3
  *
  * Modos:
  *   ane-print-agent.exe --parear [--forcar]   pareamento interativo (usado pelo instalar.bat)
@@ -13,7 +13,7 @@ const fs = require('fs');
 const os = require('os');
 const { chamar, ErroApi } = require('./lib/api');
 const { carregarCredencial } = require('./lib/credencial');
-const { baixarPdf } = require('./lib/pdf');
+const { baixarPdf, gravarPdfBase64 } = require('./lib/pdf');
 const { imprimirWindows, imprimirZplTcp, imprimirRawWindows, listarImpressoras } = require('./lib/print');
 const { VERSAO, TEMP_DIR } = require('./lib/config');
 const { parear } = require('./parear');
@@ -24,17 +24,20 @@ function log(msg) {
 }
 
 async function imprimirPdf(job, copias) {
-  if (!job.conteudo_pdf_url) throw new Error('Job sem conteudo_pdf_url para impressora windows.');
-  const pdfPath = await baixarPdf(job.conteudo_pdf_url, TEMP_DIR);
+  if (!job.conteudo_pdf_base64 && !job.conteudo_pdf_url) throw new Error('Trabalho sem PDF para uma impressora com driver do Windows.');
+  const pdfPath = job.conteudo_pdf_base64
+    ? gravarPdfBase64(job.conteudo_pdf_base64, TEMP_DIR)
+    : await baixarPdf(job.conteudo_pdf_url, TEMP_DIR);
   try {
     await imprimirWindows(pdfPath, job.caminho_rede, copias, {
       escala: job.escala,
       orientacao: job.orientacao,
+      papel: job.papel,
     });
   } catch (err) {
     // SumatraPDF sai com codigo 1 e sem mensagem quando o nome da impressora
     // nao existe - mostra o que o Windows deste PC tem instalado.
-    const instaladas = await listarImpressoras();
+    const instaladas = (await listarImpressoras()).join(' | ');
     throw new Error(`Falha ao imprimir PDF em "${job.caminho_rede}"${instaladas ? ` - impressoras neste PC: ${instaladas}` : ''} (${String(err.message || err).split('\n')[0].slice(0, 160)})`);
   } finally {
     fs.unlink(pdfPath, () => {});
@@ -79,6 +82,19 @@ async function reportar(credencial, job, sucesso, erro) {
   log('  -> nao foi possivel reportar o resultado (sem rede); o job volta para a fila em 5 min.');
 }
 
+// O painel mostra essas impressoras para a pessoa escolher, em vez de digitar o nome.
+const INTERVALO_INFORMAR_MS = 5 * 60 * 1000;
+let proximoInforme = 0;
+async function informarImpressoras(credencial) {
+  if (Date.now() < proximoInforme) return;
+  proximoInforme = Date.now() + INTERVALO_INFORMAR_MS;
+  try {
+    await chamar('informar', { versao: VERSAO, impressoras: await listarImpressoras() }, { credencial });
+  } catch (err) {
+    log(`Aviso: nao foi possivel informar as impressoras deste computador (${err.message}).`);
+  }
+}
+
 async function aguardarCredencial() {
   let avisou = false;
   while (true) {
@@ -104,6 +120,7 @@ async function servico() {
   let ultimoErroLog = '';
   while (true) {
     try {
+      await informarImpressoras(credencial);
       const { jobs } = await chamar(
         'proximos_jobs',
         { espera_ms: 20000, versao: VERSAO },

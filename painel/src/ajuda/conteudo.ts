@@ -19,7 +19,7 @@ export interface Verbete {
   passos: PassoTour[]  // tutorial guiado da tela
 }
 
-export const VERSAO_DOC = '0.18.0'
+export const VERSAO_DOC = '0.19.0'
 export const ATUALIZADO_EM = '2026-12-22'
 
 // escopo da tela aberta (só o painel visível responde aos seletores)
@@ -34,7 +34,7 @@ export const AJUDA: Record<string, Verbete> = {
       'Chegou um lote novo: você cadastra a peça, define a grade (P, M, G), informa o custo pela nota de entrada e o preço com a margem mínima. Ao salvar com grade, o painel oferece gerar as etiquetas com QR e número curto.',
     dicas: [
       'Na ficha da peça, “🔎 Enriquecer com o fornecedor” busca a peça no site e na planilha do fornecedor (pela referência ou pelo nome) e mostra o que muda: o que está vazio é preenchido; o que já existe fica, a não ser que você toque em “Trocar”. Traz descrição, referência, página do produto, fotos (acrescentadas, nunca apagadas), preço original e o código de barras de cada tamanho.',
-      'Na aba Etiquetas (QR) da peça você imprime direto do navegador, no tamanho do rolo da loja. Confira as medidas do rolo antes da primeira impressão; elas ficam guardadas naquele computador.',
+      'Na aba Etiquetas (QR) da peça, escolha em “Imprimir em” a impressora da loja e toque em Imprimir, também pelo celular. “Este navegador” imprime pela janela do navegador, com as medidas do rolo guardadas naquele computador.',
       'Ler o QR com a câmera do celular abre a ficha da peça com marca, grade, preço, características e fotos. É preciso estar com o login do painel.',
       'Clique em Ler etiqueta, ao lado da busca, para achar a peça pela câmera. O leitor USB também funciona no campo de busca.',
       'O botão Inventário abre (ou retoma) a contagem das peças da loja na tela Recebimento: bipe a etiqueta, confira a quantidade e imprima a etiqueta nova.',
@@ -107,16 +107,18 @@ export const AJUDA: Record<string, Verbete> = {
   etiquetas: {
     titulo: 'Etiquetas e impressão',
     explicacao:
-      'Geração das etiquetas com QR e número curto (até 4 dígitos), fila de impressão, impressoras, modelos e agentes de impressão. O número curto é o que os clientes usam na live.',
+      'Geração das etiquetas com QR e número curto (até 4 dígitos), fila de impressão, impressoras, modelos e computadores de impressão. A impressão sai direto na impressora escolhida, a partir do celular ou de qualquer tela, desde que o computador onde ela está ligada tenha o programa de impressão. O número curto é o que os clientes usam na live.',
     casoDeUso:
       'Depois de cadastrar uma peça com grade, você manda imprimir as etiquetas. Se reimprimir uma já impressa, o painel avisa e registra data, hora e usuário.',
     dicas: [
       'A numeração reinicia quando a peça sai do estoque — números livres são reaproveitados (teto de 9999 em estoque).',
       'A reimpressão pede motivo e fica registrada; use quando a etiqueta danificar.',
-      'Configure a impressora e o agente local antes da primeira leva de impressão.',
+      'Para ligar uma impressora: instale o programa no computador dela, autorize o código em Computadores e cadastre a impressora em Impressoras, com o nome que quiser (por exemplo, “Loja Centro”). Repita em cada lugar.',
+      'As medidas do rolo e o aviso do rodapé ficam no cadastro de cada impressora. Depois de salvar, use “Imprimir teste”.',
+      'Se o computador estiver desligado, a etiqueta fica na fila e sai quando ele ligar. Você pode cancelar na Fila de impressão ou imprimir pelo navegador.',
     ],
     passos: [
-      { titulo: 'Etiquetas', texto: 'Central das etiquetas: número curto, QR, fila de impressão e configuração de impressoras e agentes.' },
+      { titulo: 'Etiquetas', texto: 'Central das etiquetas: número curto, QR, fila de impressão e configuração de impressoras e computadores.' },
       { alvo: `${T} table`, titulo: 'Fila e histórico', texto: 'Acompanhe o que foi enviado para impressão e o que já foi impresso, com data, hora e usuário.' },
     ],
   },
@@ -501,7 +503,7 @@ export const AJUDA: Record<string, Verbete> = {
       '“Salvar pendente” guarda a captura sem etiqueta (falta preço, custo ou grupo). Pendentes impedem finalizar: etiquete ou descarte antes.',
       '“Repetir última” copia os dados da captura anterior (mesmo modelo, outro tamanho ou outra cor): ajuste o tamanho e a quantidade e salve.',
       'O botão U grava o tamanho como UNICO (tamanho único do catálogo).',
-      'A etiqueta é a do rolo 110 × 30 (duas por linha, com QR), impressa pelo navegador com as medidas e o aviso de rodapé ajustados na aba Etiquetas da peça. No celular, desligue “Imprimir ao salvar neste aparelho” e, no computador da Argox, use “Imprimir não impressas”.',
+      'A etiqueta é a do rolo 110 × 30 (duas por linha, com QR), com as medidas cadastradas na impressora. Em “Imprimir em”, escolha para qual impressora mandar, inclusive do celular; a escolha fica lembrada no aparelho. “Este navegador” imprime como antes, e “Imprimir depois” guarda a etiqueta para o botão “Imprimir não impressas”.',
       'Fotos ficam num armazenamento privado (a foto da etiqueta mostra o preço de fábrica) e só aparecem para quem tem acesso à empresa.',
       'Configure o fornecedor (botão Fornecedor na sessão ou Configurar fornecedor na lista): marca padrão, site e plataforma, regra de preço (margem ou desconto sobre o original) e a planilha de produtos em CSV.',
       'Estornar (admin ou gestor) desfaz uma captura etiquetada: as unidades são baixadas e a captura fica descartada. No inventário, as unidades que já existiam só perdem a marca de conferidas. Não vale para unidade já reservada ou vendida.',

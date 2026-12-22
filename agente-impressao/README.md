@@ -1,13 +1,16 @@
-# Agente de impressão — CRM Ane Brechó
+# Agente de impressão: CRM Ane Brechó
 
-Programa que roda no computador ligado à impressora térmica (ZPL). Ele busca a fila no servidor (Edge Function `impressao-agente`) e envia
-cada etiqueta para a impressora. Adaptado do `zstock-print-agent`; só imprime ZPL (`zpl_windows` e `zpl_tcp`). PDF fica para a fase seguinte.
+Programa que roda no computador da impressora. Busca a fila na Edge Function `impressao-agente` e imprime. Adaptado do `zstock-print-agent`.
+Um agente por computador, com quantas impressoras houver nele; cada impressora é cadastrada no painel com o nome que a loja quiser.
 
-## Instalar e parear
-1. No computador da impressora: Node 18+ instalado. Pasta do agente: `npm install`.
-2. `node src/index.js --parear` mostra um código de 8 caracteres.
-3. No painel: **Etiquetas > Agentes**, digitar o código e **Aprovar agente** (admin ou gestor).
-4. `node src/index.js` deixa o agente imprimindo (ou use o instalador/serviço do Windows como no ZStock).
-5. No painel: **Etiquetas > Impressoras**, cadastrar a impressora (nome exato do Windows, ou IP:9100) e usar **Imprimir teste**.
+- `windows`: PDF pelo driver, em tamanho real (Argox OS-214 plus e outras). O desenho é feito no servidor (`supabase/functions/_shared/etiquetaPdf.ts`),
+  então mudar a etiqueta não exige reinstalar o agente. O agente procura no driver o papel com a medida da etiqueta (`AneRawPrint.exe --papel`).
+- `zpl_windows` e `zpl_tcp`: ZPL direto, para impressoras que aceitam essa linguagem.
 
-Para outro projeto Supabase (desenvolvimento): variáveis `ANE_SUPABASE_URL` e `ANE_ANON_KEY`. Nada aqui é segredo; a credencial do agente fica em `credencial.dat`, criptografada no Windows.
+## Pacote para o Windows
+`npm run build:installer` gera `dist-installer/ane-impressao-v<versão>.zip`. A instalação está em `installer-assets/LEIA-ME.txt`.
+`vendor/AneRawPrint.exe` vem de `vendor/AneRawPrint.cs` (`mcs -platform:x86`); `vendor/nssm.exe` mantém o agente como serviço.
+
+## Desenvolvimento
+`npm install`, `node src/index.js --parear` e `node src/index.js`. Para outro projeto Supabase: `ANE_SUPABASE_URL` e `ANE_ANON_KEY`.
+Testes: `npm test`. Nada aqui é segredo; a credencial fica em `credencial.dat`, criptografada no Windows.

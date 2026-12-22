@@ -1,0 +1,44 @@
+Ane Brechó - Impressão de etiquetas (computador da impressora)
+==============================================================
+
+Instale em cada computador que tem uma impressora de etiquetas ligada nele.
+
+Antes
+-----
+1. A impressora precisa estar instalada no Windows e com o papel do rolo criado
+   no driver. Rolo de 110 x 30 mm: largura 110 e altura 30, orientação retrato.
+2. Tenha à mão um usuário administrador ou gestor do CRM.
+
+Instalar
+--------
+1. Clique com o botão direito no .zip e escolha "Extrair tudo".
+2. Abra a pasta extraída e dê dois cliques em "instalar.bat". Aceite a
+   permissão do Windows. Se aparecer "O Windows protegeu o computador", clique
+   em "Mais informações" e em "Executar assim mesmo".
+3. Aparece um CÓDIGO. No CRM, abra Etiquetas e impressão > Computadores, digite
+   o código, dê um nome (por exemplo, "Computador do estoque") e autorize.
+4. A janela continua sozinha e termina com "PRONTO".
+
+Cadastrar a impressora
+----------------------
+No CRM, Etiquetas e impressão > Impressoras > Nova impressora:
+dê o nome que quiser, escolha o computador e a impressora da lista, confira as
+medidas do rolo e salve. Depois use "Imprimir teste".
+
+Se não imprimir
+---------------
+- O CRM mostra "Computador desligado": ligue o computador e confira a internet.
+- "não tem um papel de 110 x 30 mm": crie o papel no driver. Painel de Controle >
+  Dispositivos e Impressoras > botão direito na impressora > Propriedades da
+  impressora > Avançado > Padrões de impressão. Faça por aí, e não por
+  "Preferências de impressão", que vale só para o seu usuário.
+- Saiu deslocada: ajuste os milímetros no cadastro da impressora, no CRM.
+- Impressora compartilhada de outro computador não funciona: instale este
+  programa no computador onde ela está ligada.
+- Os detalhes ficam em C:\AneImpressao\agente.log.
+
+Segurança: este pacote não tem senha. A autorização fica protegida neste
+computador e pode ser revogada no CRM a qualquer momento.
+
+Atualizar: extraia o pacote novo e rode "instalar.bat" outra vez. Não pede código.
+Remover: rode C:\AneImpressao\desinstalar.bat como administrador.

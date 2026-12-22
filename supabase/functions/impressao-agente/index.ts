@@ -8,9 +8,12 @@
 //   solicitar_pareamento {hostname, versao, secret_hash} -> {agente_id, codigo, expira_em}
 //   status_pareamento                                    -> {status}
 //   proximos_jobs {espera_ms?}                           -> {jobs[]}   (long-poll de até 20 s)
+//        impressora com driver do Windows: o trabalho traz conteudo_pdf_base64, já com as cópias dentro
+//   informar {versao, impressoras[]}                     -> {}          (nomes das impressoras instaladas no computador)
 //   resultado {job_id, sucesso, erro?}                   -> {resultado}
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 import { ehUuid } from '../_shared/comum.ts'
+import { papelDoRolo, pdfDoRolo } from '../_shared/etiquetaPdf.ts'
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -52,7 +55,7 @@ Deno.serve(async (req) => {
       return resp(200, { sucesso: true, agente_id: data.id, codigo: data.codigo, expira_em: data.expira_em })
     }
 
-    if (!['status_pareamento', 'proximos_jobs', 'resultado'].includes(acao)) return erro(400, `Ação desconhecida: ${acao || '(vazia)'}`)
+    if (!['status_pareamento', 'proximos_jobs', 'informar', 'resultado'].includes(acao)) return erro(400, `Ação desconhecida: ${acao || '(vazia)'}`)
 
     // ---- autenticação do agente
     const secret = req.headers.get('x-agente-secret') ?? ''
@@ -79,8 +82,25 @@ Deno.serve(async (req) => {
         if (jobs.length > 0 || Date.now() + LONG_POLL_INTERVALO_MS > limite) break
         await sleep(LONG_POLL_INTERVALO_MS)
       }
-      // o agente do ZStock também lê conteudo_pdf_url: aqui só há ZPL (PDF é a fase seguinte)
-      return resp(200, { sucesso: true, jobs: jobs.map((j) => ({ ...j, conteudo_pdf_url: null })) })
+      const prontos = []
+      for (const j of jobs) {
+        const { conteudo, ...job } = j
+        if (conteudo?.tipo !== 'rolo') { prontos.push({ ...job, conteudo_pdf_url: null }); continue }
+        try {
+          prontos.push({ ...job, copias: 1, escala: 'noscale', papel: papelDoRolo(conteudo), conteudo_pdf_base64: await pdfDoRolo(conteudo, job.copias, job.dpi) })
+        } catch (e) {
+          // um trabalho com problema não pode segurar os outros
+          await sb.rpc('agente_registrar_resultado', { p_agente: agenteId, p_job: job.id, p_ok: false, p_erro: `Não foi possível montar a etiqueta: ${(e as Error).message}`.slice(0, 500) })
+        }
+      }
+      return resp(200, { sucesso: true, jobs: prontos })
+    }
+
+    if (acao === 'informar') {
+      const nomes = Array.isArray(body.impressoras) ? body.impressoras.filter((n: unknown) => typeof n === 'string').slice(0, 50) : []
+      const { error } = await sb.rpc('agente_informar', { p_agente: agenteId, p_versao: String(body.versao ?? '').slice(0, 30) || null, p_impressoras: nomes })
+      if (error) throw new Error(error.message)
+      return resp(200, { sucesso: true })
     }
 
     // acao === 'resultado'

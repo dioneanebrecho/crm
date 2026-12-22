@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Abas, Busca, Campo, Formulario, Modal, Paginacao, useCarregar, Vazio, Titulo } from '../ui'
 import { useEstadoTela } from '../abas'
-import { apiImpressao, type EtiquetaLinha, type Impressora, type JaImpressa, type Modelo } from '../apiImpressao'
+import { acompanhar, nomeDaImpressora, roloDaImpressora, SituacaoDoEnvio } from '../impressaoDireta'
+import { etiquetaHtml, larguraDoRolo, LIMITES, MEDIDAS_PADRAO, normalizarMedidas, qrLegivel, RODAPE_PADRAO, type MedidasRolo } from '../etiquetaRolo'
+import { tamLabel } from '../tamanhos'
+import { apiImpressao, type Agente, type EtiquetaLinha, type SituacaoImpressao, type Impressora, type JaImpressa, type Modelo } from '../apiImpressao'
 import type { Contexto } from '../App'
 import EditorEtiqueta from '../EditorEtiqueta'
 import { PreviaEtiqueta, type DadosPrevia } from '../PreviaEtiqueta'
@@ -30,7 +33,7 @@ export default function Etiquetas({ ctx }: { ctx: Contexto }) {
   const abas: { id: Aba; rotulo: string }[] = [
     { id: 'etiquetas', rotulo: 'Etiquetas' },
     ...(verFilaEAgentes ? [{ id: 'fila' as Aba, rotulo: 'Fila de impressão' }, { id: 'impressoras' as Aba, rotulo: 'Impressoras' }, { id: 'modelos' as Aba, rotulo: 'Modelos' }] : []),
-    ...(papel('admin', 'gestor') ? [{ id: 'agentes' as Aba, rotulo: 'Agentes' }] : []),
+    ...(papel('admin', 'gestor') ? [{ id: 'agentes' as Aba, rotulo: 'Computadores' }] : []),
   ]
   return (
     <section>
@@ -160,7 +163,8 @@ export function ModalImprimir({ ctx, unidades, onFechar, onConcluido }: { ctx: C
   const [copias, setCopias] = useState('1')
   const [motivo, setMotivo] = useState('')
   const [jaImpressas, setJa] = useState<JaImpressa[] | null>(null)
-  const [pronto, setPronto] = useState<string | null>(null)
+  const [pronto, setPronto] = useState<{ texto: string; lote: string } | null>(null)
+  const [sit, setSit] = useState<SituacaoImpressao | null>(null)
   const ativas = (imps.dados ?? []).filter((i) => i.ativa)
   const modelosAtivos = (mods.dados ?? []).filter((m) => m.ativo)
   const ultimaImp = lembrar(`etq_impressora_${ctx.empresa}`)
@@ -178,14 +182,22 @@ export function ModalImprimir({ ctx, unidades, onFechar, onConcluido }: { ctx: C
     return () => { vivo = false }
   }, [ctx.empresa, unidadePrev])
 
+  const direta = impSel?.tipo_conexao === 'windows'
+  useEffect(() => {
+    if (!pronto || !direta) return
+    let vivo = true
+    void acompanhar(ctx.empresa, pronto.lote, (s) => { if (vivo) setSit(s) }, 120_000, () => vivo)
+    return () => { vivo = false }
+  }, [ctx.empresa, pronto, direta])
+
   async function enviar(confirmar: boolean) {
     const r = await apiImpressao.solicitar(ctx.empresa, unidades, escolhida, Number(copias), confirmar ? motivo : null, confirmar, modeloId || null)
     if (r.ok) { lembrar(`etq_impressora_${ctx.empresa}`, escolhida); if (modeloId) lembrar(`etq_modelo_${ctx.empresa}`, modeloId) }
-    if (r.ok) setPronto(`${r.enfileiradas} etiqueta(s) na fila${r.reimpressoes ? `, sendo ${r.reimpressoes} reimpressão(ões)` : ''}. O agente da impressora envia em instantes.`)
+    if (r.ok) setPronto({ lote: r.lote_id, texto: `${r.enfileiradas} etiqueta(s) na fila${r.reimpressoes ? `, sendo ${r.reimpressoes} reimpressão(ões)` : ''}.` })
     else setJa(r.ja_impressas)
   }
 
-  if (pronto) return <Modal titulo="Enviado para a fila" onFechar={onConcluido}><p>{pronto}</p><div className="acoes"><button onClick={onConcluido}>Ok</button></div></Modal>
+  if (pronto) return <Modal titulo="Enviado para a fila" onFechar={onConcluido}><p>{pronto.texto}</p>{direta && impSel && <SituacaoDoEnvio sit={sit} nome={impSel.nome} />}<div className="acoes"><button onClick={onConcluido}>Ok</button></div></Modal>
   if (jaImpressas) {
     return (
       <Modal titulo="Etiquetas já impressas" larga onFechar={onFechar}>
@@ -207,13 +219,14 @@ export function ModalImprimir({ ctx, unidades, onFechar, onConcluido }: { ctx: C
       {imps.erro && <div className="erro">{imps.erro}</div>}
       {imps.dados && ativas.length === 0 && <div className="erro">Cadastre uma impressora na aba Impressoras antes de imprimir.</div>}
       <Formulario enviarRotulo="Enviar para a fila" onCancelar={onFechar} onEnviar={async () => { if (!escolhida) throw new Error('Escolha uma impressora.'); await enviar(false) }}>
-        <Campo rotulo="Impressora"><select value={escolhida} onChange={(e) => setImp(e.target.value)}>{ativas.map((i) => <option key={i.id} value={i.id}>{i.nome}{i.setor ? ` · ${i.setor}` : ''}</option>)}</select></Campo>
-        <Campo rotulo="Modelo (layout) da etiqueta" dica="Fica salvo como o último usado neste computador.">
+        <Campo rotulo="Impressora"><select value={escolhida} onChange={(e) => setImp(e.target.value)}>{ativas.map((i) => <option key={i.id} value={i.id}>{nomeDaImpressora(i)}</option>)}</select></Campo>
+        {impSel?.online === false && <div className="aviso-caixa" role="alert">O computador {impSel.computador ?? 'dessa impressora'} está desligado ou sem internet. As etiquetas ficam na fila e saem quando ele ligar.</div>}
+        {!direta && <Campo rotulo="Modelo (layout) da etiqueta" dica="Fica salvo como o último usado neste computador.">
           <select value={modeloId} onChange={(e) => setModEsc(e.target.value)}>
             {modelosAtivos.length === 0 && <option value="">Padrão 60×40</option>}
             {modelosAtivos.map((m) => <option key={m.id} value={m.id}>{m.nome} · {m.largura_mm}×{m.altura_mm} mm{m.padrao ? ' (padrão)' : ''}</option>)}
           </select>
-        </Campo>
+        </Campo>}
         <Campo rotulo="Cópias de cada etiqueta"><input type="number" min={1} max={5} value={copias} onChange={(e) => setCopias(e.target.value)} /></Campo>
         <div>
           <strong>Prévia</strong>
@@ -225,13 +238,19 @@ export function ModalImprimir({ ctx, unidades, onFechar, onConcluido }: { ctx: C
             </span>)}
           {erroPrev && <div className="erro">{erroPrev}</div>}
           <div className="editor-area" style={{ marginTop: '.4rem' }}>
-            {modelo && dadosPrev ? <PreviaEtiqueta modelo={modelo} dados={dadosPrev} /> : !erroPrev && <p className="sub">{modelo ? 'Carregando a prévia…' : 'Sem modelo cadastrado: será usado o padrão 60×40 mm.'}</p>}
-            <small className="mudo">{modelo ? `${modelo.largura_mm} × ${modelo.altura_mm} mm. ` : ''}Dados reais da peça. A impressora usa as fontes internas dela, então o tamanho das letras pode variar um pouco.</small>
+            {direta && impSel ? dadosPrev && <PreviaRolo imp={impSel} dados={dadosPrev} /> : modelo && dadosPrev ? <PreviaEtiqueta modelo={modelo} dados={dadosPrev} /> : !erroPrev && <p className="sub">{modelo ? 'Carregando a prévia…' : 'Sem modelo cadastrado: será usado o padrão 60×40 mm.'}</p>}
+            {!direta && <small className="mudo">{modelo ? `${modelo.largura_mm} × ${modelo.altura_mm} mm. ` : ''}Dados reais da peça. A impressora usa as fontes internas dela, então o tamanho das letras pode variar um pouco.</small>}
           </div>
         </div>
       </Formulario>
     </Modal>
   )
+}
+
+function PreviaRolo({ imp, dados }: { imp: Pick<Impressora, 'rolo' | 'ajuste_x_mm' | 'ajuste_y_mm'>; dados: DadosPrevia }) {
+  const { medidas, rodape } = roloDaImpressora(imp)
+  return <div className="etq-previa" role="img" aria-label="Prévia da etiqueta" dangerouslySetInnerHTML={{ __html: etiquetaHtml(
+    { codigo: dados.codigo_unidade ?? '', titulo: dados.descricao ?? '', tamanho: tamLabel(dados.grade ?? ''), preco: dados.preco == null ? null : brl(dados.preco) }, medidas, rodape) }} />
 }
 
 // ---------------------------------------------------------------- Fila
@@ -255,9 +274,9 @@ function Fila({ ctx, podeImprimir }: { ctx: Contexto; podeImprimir: boolean }) {
           <tbody>{f.dados.map((j) => (
             <tr key={j.id}>
               <td>{dh(j.solicitado_em)}</td>
-              <td>{j.unidade_codigo ? <><strong>{j.numero_curto}</strong> · <code>{j.unidade_codigo}</code></> : <span className="mudo">{j.origem_tela === 'teste_impressora' ? 'Teste de impressora' : '—'}</span>}{j.eh_reimpressao ? ' (reimpressão)' : ''}</td>
+              <td>{j.unidade_codigo ? <>{j.numero_curto != null && <><strong>{j.numero_curto}</strong> · </>}<code>{j.unidade_codigo}</code>{(j.qtd_etiquetas ?? 1) > 1 ? ` e mais ${(j.qtd_etiquetas ?? 1) - 1}` : ''}</> : <span className="mudo">{j.origem_tela === 'teste_impressora' ? 'Teste de impressora' : '—'}</span>}{j.eh_reimpressao ? ' (reimpressão)' : ''}</td>
               <td>{j.impressora}</td><td>{j.solicitado_por ?? '—'}</td>
-              <td>{ROTULO_JOB[j.status]}{j.ultimo_erro ? `: ${j.ultimo_erro}` : ''}</td><td>{j.tentativas}</td>
+              <td>{j.computador_desligado ? 'Esperando o computador ligar' : ROTULO_JOB[j.status]}{j.ultimo_erro ? `: ${j.ultimo_erro}` : ''}</td><td>{j.tentativas}</td>
               <td>{podeImprimir && j.status === 'pendente' && <button className="sec" onClick={async () => { setErro(null); try { await apiImpressao.cancelarJob(ctx.empresa, j.id); f.recarregar() } catch (e) { setErro((e as Error).message) } }}>Cancelar</button>}</td>
             </tr>))}</tbody>
         </table></div>
@@ -278,17 +297,18 @@ function Impressoras({ ctx, pode }: { ctx: Contexto; pode: boolean }) {
       {pode && <div className="acoes-topo"><button onClick={() => setEdit('nova')}>Nova impressora</button></div>}
       {msg && <div className="info" role="status">{msg}</div>}
       {l.erro && <div className="erro">{l.erro}</div>}
-      {l.dados && l.dados.length === 0 && <Vazio titulo="Nenhuma impressora" texto="Cadastre a impressora térmica (ZPL) e pareie o agente do computador onde ela está instalada." />}
+      {l.dados && l.dados.length === 0 && <Vazio titulo="Nenhuma impressora" texto="Instale o programa de impressão no computador da impressora, autorize na aba Computadores e cadastre a impressora aqui, com o nome que quiser." />}
       {l.dados && l.dados.length > 0 && (
         <div className="tabela-rolavel"><table>
-          <thead><tr><th>Nome</th><th>Setor</th><th>Conexão</th><th>Caminho</th><th>Modelo</th><th>Ativa</th><th></th></tr></thead>
+          <thead><tr><th>Nome</th><th>Local</th><th>Computador</th><th>Situação</th><th>Impressora no Windows</th><th>Etiqueta</th><th>Ativa</th><th></th></tr></thead>
           <tbody>{l.dados.map((i) => (
             <tr key={i.id} className={i.ativa ? '' : 'linha-inativa'}>
-              <td>{i.nome}</td><td>{i.setor ?? ''}</td><td>{i.tipo_conexao === 'zpl_tcp' ? 'Rede (TCP)' : 'Windows'}</td><td><code>{i.caminho_rede}</code></td>
-              <td>{modelos.dados?.find((m) => m.id === i.modelo_id)?.nome ?? 'Padrão'}</td><td>{i.ativa ? 'Sim' : 'Não'}</td>
+              <td>{i.nome}</td><td>{i.setor ?? ''}</td><td>{i.computador ?? 'Qualquer um'}</td>
+              <td>{i.online ? 'Pronta' : 'Computador desligado'}{i.na_fila ? ` · ${i.na_fila} na fila` : ''}</td><td><code>{i.caminho_rede}</code></td>
+              <td>{i.tipo_conexao === 'windows' ? textoRolo(roloDaImpressora(i).medidas) : modelos.dados?.find((m) => m.id === i.modelo_id)?.nome ?? 'Padrão'}</td><td>{i.ativa ? 'Sim' : 'Não'}</td>
               <td>{pode && <>
                 <button className="sec" onClick={() => setEdit(i)}>Editar</button>{' '}
-                <button className="sec" disabled={!i.ativa} onClick={async () => { setMsg(null); try { await apiImpressao.teste(ctx.empresa, i.id); setMsg(`Teste de ${i.nome} enviado para a fila.`) } catch (e) { setMsg((e as Error).message) } }}>Imprimir teste</button></>}</td>
+                <button className="sec" disabled={!i.ativa} onClick={async () => { setMsg(null); try { await apiImpressao.teste(ctx.empresa, i.id); setMsg(i.online === false ? `Teste na fila de ${i.nome}: sai quando o computador ligar.` : `Teste enviado para ${i.nome}.`) } catch (e) { setMsg((e as Error).message) } }}>Imprimir teste</button></>}</td>
             </tr>))}</tbody>
         </table></div>
       )}
@@ -301,29 +321,64 @@ function Impressoras({ ctx, pode }: { ctx: Contexto; pode: boolean }) {
   )
 }
 
+const textoRolo = (m: MedidasRolo) => `${larguraDoRolo(m).toLocaleString('pt-BR')} × ${m.altura.toLocaleString('pt-BR')} mm, ${m.colunas} por linha`
+const CAMPOS_ROLO: { k: 'largura' | 'altura' | 'colunas' | 'vao' | 'margem'; rotulo: string; passo: number }[] = [
+  { k: 'largura', rotulo: 'Largura da etiqueta (mm)', passo: 0.5 }, { k: 'altura', rotulo: 'Altura da etiqueta (mm)', passo: 0.5 }, { k: 'colunas', rotulo: 'Etiquetas por linha', passo: 1 },
+  { k: 'vao', rotulo: 'Vão entre colunas (mm)', passo: 0.5 }, { k: 'margem', rotulo: 'Sobra em cada lateral (mm)', passo: 0.5 },
+]
+
 function FormImpressora({ ctx, atual, modelos, agentes, onFechar, onSalvo }: {
-  ctx: Contexto; atual: Impressora | null; modelos: Modelo[]; agentes: { id: string; nome: string }[]; onFechar: () => void; onSalvo: () => void
+  ctx: Contexto; atual: Impressora | null; modelos: Modelo[]; agentes: Agente[]; onFechar: () => void; onSalvo: () => void
 }) {
   const [f, setF] = useState({
-    nome: atual?.nome ?? '', setor: atual?.setor ?? '', tipo_conexao: atual?.tipo_conexao ?? 'zpl_windows', caminho_rede: atual?.caminho_rede ?? '',
-    modelo_id: atual?.modelo_id ?? '', agente_id: atual?.agente_id ?? '', dpi: String(atual?.dpi ?? 203), ajuste_x_mm: String(atual?.ajuste_x_mm ?? 0),
+    nome: atual?.nome ?? '', setor: atual?.setor ?? '', tipo_conexao: atual?.tipo_conexao ?? 'windows', caminho_rede: atual?.caminho_rede ?? '',
+    modelo_id: atual?.modelo_id ?? '', agente_id: atual?.agente_id ?? (atual || agentes.length !== 1 ? '' : agentes[0].id), dpi: String(atual?.dpi ?? 203), ajuste_x_mm: String(atual?.ajuste_x_mm ?? 0),
     ajuste_y_mm: String(atual?.ajuste_y_mm ?? 0), ativa: atual?.ativa ?? true,
   })
   const set = (k: keyof typeof f, v: string | boolean) => setF((x) => ({ ...x, [k]: v }))
+  const direta = f.tipo_conexao === 'windows'
+  const inicial = { ...MEDIDAS_PADRAO, ...atual?.rolo }
+  const [rolo, setRolo] = useState(() => Object.fromEntries(CAMPOS_ROLO.map((c) => [c.k, String(inicial[c.k])])) as Record<string, string>)
+  const [rodape, setRodape] = useState(atual?.rolo?.rodape ?? RODAPE_PADRAO)
+  const medidas = normalizarMedidas(Object.fromEntries(Object.entries(rolo).map(([k, v]) => [k, v.replace(',', '.')])))
+  const noComputador = agentes.find((a) => a.id === f.agente_id)?.impressoras ?? []
+  const campoAgente = (
+    <Campo rotulo="Computador" dica={direta ? 'Onde a impressora está ligada. A etiqueta só sai nele.' : 'Vazio = qualquer computador autorizado pode imprimir.'}>
+      <select value={f.agente_id} onChange={(e) => set('agente_id', e.target.value)} required={direta}>
+        <option value="">{direta ? 'Escolha o computador' : 'Qualquer um'}</option>{agentes.map((a) => <option key={a.id} value={a.id}>{a.nome}{a.online === false ? ' (desligado)' : ''}</option>)}
+      </select>
+    </Campo>)
   return (
     <Formulario onCancelar={onFechar} onEnviar={async () => {
+      const { largura, altura, colunas, vao, margem } = medidas
       await apiImpressao.salvarImpressora(ctx.empresa, atual?.id ?? null, {
         nome: f.nome, setor: f.setor, tipo_conexao: f.tipo_conexao, caminho_rede: f.caminho_rede, modelo_id: f.modelo_id || null, agente_id: f.agente_id || null,
         dpi: Number(f.dpi), ajuste_x_mm: Number(f.ajuste_x_mm), ajuste_y_mm: Number(f.ajuste_y_mm), ativa: f.ativa,
+        ...(direta ? { rolo: { largura, altura, colunas, vao, margem, rodape: rodape.trim() } } : {}),
       })
       onSalvo()
     }}>
-      <Campo rotulo="Nome"><input value={f.nome} onChange={(e) => set('nome', e.target.value)} required autoFocus /></Campo>
-      <Campo rotulo="Setor"><input value={f.setor} onChange={(e) => set('setor', e.target.value)} placeholder="Ex.: Expedição, Loja" /></Campo>
-      <Campo rotulo="Tipo de conexão"><select value={f.tipo_conexao} onChange={(e) => set('tipo_conexao', e.target.value)}><option value="zpl_windows">Impressora do Windows (nome compartilhado)</option><option value="zpl_tcp">Rede (IP:porta, ex.: 192.168.0.50:9100)</option></select></Campo>
-      <Campo rotulo="Caminho" dica="Windows: nome da impressora, como aparece no sistema. Rede: IP e porta."><input value={f.caminho_rede} onChange={(e) => set('caminho_rede', e.target.value)} required /></Campo>
-      <Campo rotulo="Modelo de etiqueta"><select value={f.modelo_id} onChange={(e) => set('modelo_id', e.target.value)}><option value="">Padrão da empresa</option>{modelos.filter((m) => m.ativo).map((m) => <option key={m.id} value={m.id}>{m.nome} ({m.largura_mm}×{m.altura_mm} mm)</option>)}</select></Campo>
-      <Campo rotulo="Agente de impressão" dica="Vazio = qualquer agente aprovado da empresa pode imprimir."><select value={f.agente_id} onChange={(e) => set('agente_id', e.target.value)}><option value="">Qualquer agente</option>{agentes.map((a) => <option key={a.id} value={a.id}>{a.nome}</option>)}</select></Campo>
+      <Campo rotulo="Nome" dica="É o nome que aparece na hora de escolher onde imprimir."><input value={f.nome} placeholder="Ex.: Etiquetas do estoque" onChange={(e) => set('nome', e.target.value)} required autoFocus /></Campo>
+      <Campo rotulo="Local (opcional)"><input value={f.setor} onChange={(e) => set('setor', e.target.value)} placeholder="Ex.: Expedição, Loja" /></Campo>
+      <Campo rotulo="Tipo de conexão"><select value={f.tipo_conexao} onChange={(e) => set('tipo_conexao', e.target.value)}><option value="windows">Instalada no Windows, com driver (Argox e outras)</option><option value="zpl_windows">Instalada no Windows, linguagem ZPL</option><option value="zpl_tcp">Rede, linguagem ZPL (IP:porta)</option></select></Campo>
+      {direta && campoAgente}
+      {f.tipo_conexao !== 'zpl_tcp' && noComputador.length > 0
+        ? <Campo rotulo="Impressora no Windows"><select value={f.caminho_rede} onChange={(e) => set('caminho_rede', e.target.value)} required>
+            <option value="">Escolha a impressora</option>
+            {[...new Set([...(f.caminho_rede ? [f.caminho_rede] : []), ...noComputador])].map((n) => <option key={n} value={n}>{n}{noComputador.includes(n) ? '' : ' (não encontrada nesse computador)'}</option>)}
+          </select></Campo>
+        : <Campo rotulo={f.tipo_conexao === 'zpl_tcp' ? 'Endereço na rede' : 'Impressora no Windows'} dica={f.tipo_conexao === 'zpl_tcp' ? 'IP e porta, ex.: 192.168.0.50:9100.' : 'O nome exato, como aparece no Windows. A lista aparece sozinha quando o computador estiver ligado.'}><input value={f.caminho_rede} onChange={(e) => set('caminho_rede', e.target.value)} required /></Campo>}
+      {direta && <>
+        <div className="etq-medidas-campos">
+          {CAMPOS_ROLO.map((c) => <Campo key={c.k} rotulo={c.rotulo}><input type="number" step={c.passo} min={LIMITES[c.k][0]} max={LIMITES[c.k][1]} value={rolo[c.k]} onChange={(e) => { const v = e.target.value; setRolo((x) => ({ ...x, [c.k]: v })) }} required /></Campo>)}
+          <Campo rotulo="Aviso no rodapé"><input value={rodape} maxLength={40} onChange={(e) => setRodape(e.target.value)} /></Campo>
+        </div>
+        <p className="sub">Papel que precisa existir no driver: <strong>{larguraDoRolo(medidas).toLocaleString('pt-BR')} × {medidas.altura.toLocaleString('pt-BR')} mm</strong>.</p>
+        {!qrLegivel('000000-UNICO-000', medidas) && <div className="erro" role="alert">Nesta medida o QR fica pequeno demais para o celular ler bem.</div>}
+        <PreviaRolo imp={{ rolo: { ...medidas, rodape }, ajuste_x_mm: 0, ajuste_y_mm: 0 }} dados={{ codigo_unidade: '305672-M-001', descricao: 'Vestido midi estampado', grade: 'M', preco: 189.9 }} />
+      </>}
+      {!direta && <Campo rotulo="Modelo de etiqueta"><select value={f.modelo_id} onChange={(e) => set('modelo_id', e.target.value)}><option value="">Padrão da empresa</option>{modelos.filter((m) => m.ativo).map((m) => <option key={m.id} value={m.id}>{m.nome} ({m.largura_mm}×{m.altura_mm} mm)</option>)}</select></Campo>}
+      {!direta && campoAgente}
       <Campo rotulo="Resolução (dpi)"><select value={f.dpi} onChange={(e) => set('dpi', e.target.value)}>{[152, 203, 300, 600].map((d) => <option key={d} value={d}>{d}</option>)}</select></Campo>
       <Campo rotulo="Ajuste horizontal (mm)" dica="Corrige etiqueta deslocada para os lados."><input type="number" step="0.5" min={-30} max={30} value={f.ajuste_x_mm} onChange={(e) => set('ajuste_x_mm', e.target.value)} /></Campo>
       <Campo rotulo="Ajuste vertical (mm)"><input type="number" step="0.5" min={-15} max={15} value={f.ajuste_y_mm} onChange={(e) => set('ajuste_y_mm', e.target.value)} /></Campo>
@@ -367,23 +422,23 @@ function Agentes({ ctx, pode }: { ctx: Contexto; pode: boolean }) {
   const ROT: Record<string, string> = { ativo: 'Ativo', aguardando_aprovacao: 'Aguardando', revogado: 'Revogado', expirado: 'Expirado' }
   return (
     <>
-      <p className="sub">O agente é o programa instalado no computador da impressora. Ao iniciar, ele mostra um código de 8 caracteres; digite aqui para aprovar.</p>
+      <p className="sub">Cada computador com impressora de etiquetas precisa do programa de impressão. Ao instalar, ele mostra um código de 8 caracteres: digite aqui e dê um nome ao computador.</p>
       {pode && (
         <form className="filtros" onSubmit={async (e) => { e.preventDefault(); setErro(null); try { await apiImpressao.aprovarAgente(ctx.empresa, codigo, nome); setCodigo(''); setNome(''); l.recarregar() } catch (x) { setErro((x as Error).message) } }}>
-          <input value={codigo} onChange={(e) => setCodigo(e.target.value.toUpperCase())} placeholder="Código do agente" maxLength={12} required />
-          <input value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Nome (ex.: PC da expedição)" />
-          <button type="submit">Aprovar agente</button>
+          <input value={codigo} onChange={(e) => setCodigo(e.target.value.toUpperCase())} placeholder="Código que apareceu na tela" maxLength={12} required />
+          <input value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Nome (ex.: Computador do estoque)" />
+          <button type="submit">Autorizar</button>
         </form>
       )}
       {(erro || l.erro) && <div className="erro">{erro ?? l.erro}</div>}
-      {l.dados && l.dados.length === 0 && <Vazio titulo="Nenhum agente" texto="Instale o agente no computador da impressora para começar." />}
+      {l.dados && l.dados.length === 0 && <Vazio titulo="Nenhum computador" texto="Instale o programa de impressão no computador da impressora para começar." />}
       {l.dados && l.dados.length > 0 && (
         <div className="tabela-rolavel"><table>
-          <thead><tr><th>Nome</th><th>Computador</th><th>Versão</th><th>Status</th><th>Último contato</th><th></th></tr></thead>
+          <thead><tr><th>Nome</th><th>Nome no Windows</th><th>Versão</th><th>Situação</th><th>Último contato</th><th>Impressoras</th><th></th></tr></thead>
           <tbody>{l.dados.map((a) => (
             <tr key={a.id} className={a.status === 'ativo' ? '' : 'linha-inativa'}>
-              <td>{a.nome}</td><td>{a.hostname}</td><td>{a.versao ?? ''}</td><td>{ROT[a.status]}</td><td>{dh(a.ultimo_contato_em)}</td>
-              <td>{pode && a.status === 'ativo' && <button className="sec" onClick={async () => { if (!confirm(`Revogar o agente ${a.nome}? Ele deixa de imprimir.`)) return; try { await apiImpressao.revogarAgente(ctx.empresa, a.id); l.recarregar() } catch (x) { setErro((x as Error).message) } }}>Revogar</button>}</td>
+              <td>{a.nome}</td><td>{a.hostname}</td><td>{a.versao ?? ''}</td><td>{a.status === 'ativo' ? (a.online ? 'Ligado' : 'Desligado ou sem internet') : ROT[a.status]}</td><td>{dh(a.ultimo_contato_em)}</td><td className="mudo">{(a.impressoras ?? []).join(', ')}</td>
+              <td>{pode && a.status === 'ativo' && <button className="sec" onClick={async () => { if (!confirm(`Revogar ${a.nome}? As impressoras desse computador param de imprimir.`)) return; try { await apiImpressao.revogarAgente(ctx.empresa, a.id); l.recarregar() } catch (x) { setErro((x as Error).message) } }}>Revogar</button>}</td>
             </tr>))}</tbody>
         </table></div>
       )}

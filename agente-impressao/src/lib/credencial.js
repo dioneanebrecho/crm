@@ -21,7 +21,7 @@ const IS_WINDOWS = process.platform === 'win32';
 const PREFIXO_DPAPI = 'DPAPI1:';
 // "Entropia" adicional do DPAPI: outro programa no mesmo PC precisa conhece-la
 // para decifrar. Nao e segredo forte, so eleva a barra.
-const ENTROPIA = 'ZStockPrintAgent/credencial/v1';
+const ENTROPIA = 'AnePrintAgent/credencial/v1';
 
 function powershellDpapi(operacao, entradaBase64) {
   const script =

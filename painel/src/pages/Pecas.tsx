@@ -11,6 +11,8 @@ import { consultarPeca } from '../apiConsulta'
 import LerEtiqueta from '../LerEtiqueta'
 import { abrirInventario } from '../apiRecebimento'
 import EnriquecerPeca from '../EnriquecerPeca'
+import { EscolhaImpressora, ImprimirDireto, roloDaImpressora, useDestino } from '../impressaoDireta'
+import type { Impressora } from '../apiImpressao'
 import { etiquetaHtml, imprimirRolo, larguraDoRolo, LIMITES, MEDIDAS_PADRAO, normalizarMedidas, qrLegivel, RODAPE_PADRAO, type MedidasRolo } from '../etiquetaRolo'
 import { reduzirFoto } from '../fotos'
 import { GRUPOS_TAMANHO, tamLabel } from '../tamanhos'
@@ -634,6 +636,8 @@ function EtiquetasAba({ empresa, dados, irParaGrade }: { empresa: string; dados:
   })
   const medidas = useMemo(() => normalizarMedidas(Object.fromEntries(Object.entries(campos).map(([k, v]) => [k, v.replace(',', '.')]))), [campos])
   useEffect(() => { try { localStorage.setItem(chave, JSON.stringify(medidas)) } catch { /* sem armazenamento */ } }, [chave, medidas])
+  const dest = useDestino(empresa)
+  const [direto, setDireto] = useState<Impressora | null>(null)
   if (unidades.length === 0) {
     return <Vazio titulo="Sem unidades ainda" texto="Cada unidade física ganha um código único, com QR para a etiqueta. Crie as unidades na aba Grade e estoque."
                   acao={<button className="sec" onClick={irParaGrade}>Ir para Grade e estoque</button>} />
@@ -643,8 +647,11 @@ function EtiquetasAba({ empresa, dados, irParaGrade }: { empresa: string; dados:
     const preco = precos.dados?.[u.variacao]
     return { codigo: u.codigo, titulo: dados.peca.nome, tamanho: tamLabel(u.tamanho), preco: preco == null ? null : brl(preco) }
   }
-  const legivel = qrLegivel(unidades[0].codigo, medidas)
-  const imprimir = () => {
+  // na impressora da loja valem as medidas cadastradas nela; no navegador, as deste computador
+  const emUso = dest.impressora ? roloDaImpressora(dest.impressora) : { medidas, rodape }
+  const legivel = qrLegivel(unidades[0].codigo, emUso.medidas)
+  const imprimir = () => { if (dest.impressora && sel.size > 0) { setErro(null); setDireto(dest.impressora) } else noNavegador() }
+  const noNavegador = () => {
     setErro(null)
     const lista = unidades.filter((u) => sel.has(u.id)).map(etiqueta)
     if (lista.length === 0) return setErro('Marque pelo menos uma unidade.')
@@ -656,9 +663,12 @@ function EtiquetasAba({ empresa, dados, irParaGrade }: { empresa: string; dados:
         <button onClick={imprimir} disabled={sel.size === 0 || !precos.dados || !!precos.erro}>Imprimir {sel.size} etiqueta{sel.size === 1 ? '' : 's'}</button>
         <button className="sec" onClick={() => setSel(new Set(unidades.map((u) => u.id)))}>Marcar todas</button>
         <button className="sec" onClick={() => setSel(new Set())}>Limpar</button>
+        {dest.impressoras.length > 0 && <EscolhaImpressora {...dest} />}
       </div>
+      {direto && <ImprimirDireto empresa={empresa} unidades={[...sel]} impressora={direto} origem="pecas" onFechar={() => setDireto(null)}
+                                 onNavegador={() => { setDireto(null); noNavegador() }} />}
       <p className="sub">Ao ler o QR com a câmera do celular, abre a ficha da peça com marca, grade, preço, características e fotos (pede o login do painel). O mesmo QR serve para bipar na Expedição e nos Pedidos.</p>
-      <details className="etq-medidas">
+      {!dest.impressora && <details className="etq-medidas">
         <summary>Medidas do rolo: {medidas.largura} × {medidas.altura} mm, {medidas.colunas} por linha</summary>
         <div className="etq-medidas-campos">
           {CAMPOS_ROLO.map((c) => (
@@ -669,7 +679,7 @@ function EtiquetasAba({ empresa, dados, irParaGrade }: { empresa: string; dados:
         </div>
         <p className="sub">Papel no driver da impressora: <strong>{larguraDoRolo(medidas).toLocaleString('pt-BR')} × {medidas.altura.toLocaleString('pt-BR')} mm</strong>. Imprima em escala 100% e sem margens.{' '}
           <button type="button" className="link" onClick={() => setCampos(textoMedidas(MEDIDAS_PADRAO))}>Voltar ao padrão</button></p>
-      </details>
+      </details>}
       {precos.erro && <div className="erro" role="alert">Não foi possível confirmar o preço da etiqueta: {precos.erro}</div>}
       {!legivel && <div className="erro" role="alert">Nesta medida o QR fica pequeno demais para o celular ler bem. Use uma etiqueta maior.</div>}
       {erro && <div className="erro" role="alert">{erro}</div>}
@@ -678,7 +688,7 @@ function EtiquetasAba({ empresa, dados, irParaGrade }: { empresa: string; dados:
           <label key={u.id} className={sel.has(u.id) ? 'etq sel' : 'etq'}>
             <input type="checkbox" checked={sel.has(u.id)} onChange={() => marcar(u.id)} aria-label={`Selecionar ${u.codigo}`} />
             <div className="etq-info"><Selo estado={u.estado} /><span className="mudo">{u.local_nome}</span></div>
-            <div className="etq-previa" role="img" aria-label={`Etiqueta ${u.codigo}`} dangerouslySetInnerHTML={{ __html: etiquetaHtml(etiqueta(u), medidas, rodape) }} />
+            <div className="etq-previa" role="img" aria-label={`Etiqueta ${u.codigo}`} dangerouslySetInnerHTML={{ __html: etiquetaHtml(etiqueta(u), emUso.medidas, emUso.rodape) }} />
           </label>
         ))}
       </div>
