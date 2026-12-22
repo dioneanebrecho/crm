@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { supabase, configurado } from './supabase'
+import { salvarSenhaDoLink } from './senhaDoLink'
 import { api, apiPermissoes, type Me, type NivelTela, type Papel } from './api'
 import { useCarregar } from './ui'
 import TelaEntrada from './TelaEntrada'
@@ -148,12 +149,12 @@ export default function App() {
   }, [])
   if (!configurado) return <Aviso titulo="Configuração ausente" texto="Defina VITE_SUPABASE_URL e VITE_SUPABASE_PUBLISHABLE_KEY (veja .env.example)." />
   if (sessao === undefined || validando) return <div className="centro"><p className="sub">Carregando…</p></div>
-  if (sessao && recuperando) return <NovaSenha convite={conviteLink} onConcluir={() => setRecuperando(false)} />
+  if (sessao && recuperando) return <NovaSenha sessao={sessao} convite={conviteLink} onConcluir={() => setRecuperando(false)} />
   if (sessao && consulta) return <ConsultaPeca codigo={consulta} onFechar={() => { history.replaceState(null, '', location.pathname); setConsulta(null) }} />
   return sessao ? <TourProvider><Painel /></TourProvider> : <Login />
 }
 
-function NovaSenha({ onConcluir, convite = false }: { onConcluir: () => void; convite?: boolean }) {
+function NovaSenha({ sessao, onConcluir, convite = false }: { sessao: Session; onConcluir: () => void; convite?: boolean }) {
   const [senha, setSenha] = useState('')
   const [conf, setConf] = useState('')
   const [erro, setErro] = useState<string | null>(null)
@@ -163,9 +164,9 @@ function NovaSenha({ onConcluir, convite = false }: { onConcluir: () => void; co
     if (senha.length < 10) return setErro('Use pelo menos 10 caracteres.')
     if (senha !== conf) return setErro('As senhas não conferem.')
     setEnviando(true)
-    const { error } = await supabase.auth.updateUser({ password: senha })
+    const falha = await salvarSenhaDoLink(supabase.auth, sessao, senha)
     setEnviando(false)
-    if (error) return setErro(error.message)
+    if (falha) return setErro(falha)
     await supabase.rpc('convite_concluir')   // marca a senha como criada e o convite como aceito (falha aqui não impede o acesso)
     history.replaceState(null, '', location.pathname)
     onConcluir()
