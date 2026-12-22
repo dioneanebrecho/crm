@@ -8,6 +8,11 @@ export interface Sku { nome: string; cor: string | null; tamanho: string | null;
 export interface Candidato {
   nome: string; url: string; preco: number | null; preco_de: number | null; referencia: string | null; modelo: string | null
   cores: string[]; tamanhos: string[]; skus: Sku[]; fotos: string[]; disponivel: boolean | null
+  /** Texto da descrição do produto (sem HTML, com quebras de linha) */
+  descricao?: string | null
+  /** Itens de características (listas "- ...", "Composição: ...", ficha técnica) */
+  caracteristicas?: string[]
+  composicao?: string | null
 }
 
 // ---------------------------------------------------------------- utilidades
@@ -24,6 +29,34 @@ const num = (v: unknown): number | null => {
   return Number.isFinite(n) && n > 0 ? n : null
 }
 const unico = <T>(l: T[]) => [...new Set(l)]
+
+/** HTML → texto mantendo as quebras de parágrafo, item de lista e <br>. */
+export function textoLinhas(html: string): string {
+  const t = html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|h\d|tr)>/gi, '\n').replace(/<li[^>]*>/gi, '\n- ')
+  return t.split('\n').map((l) => texto(l)).filter((l, i, a) => l || (i > 0 && a[i - 1])).join('\n').replace(/\n{3,}/g, '\n\n').replace(/\n\n(?=[-•*·] )/g, '\n').trim()
+}
+
+/** Descrição do produto: aba de descrição (Tray: #descricao), itemprop=description ou JSON-LD/og:description; e as características dela. */
+export function descricaoDe(html: string, ld?: Record<string, any>): Pick<Candidato, 'descricao' | 'caracteristicas' | 'composicao'> {
+  let bruto: string | null = null
+  const bloco = html.match(/<div[^>]+id=["']descricao["'][^>]*>([\s\S]*?)<\/div>/i)?.[1]
+    ?? html.match(/<[^>]+itemprop=["']description["'][^>]*>([\s\S]*?)<\/(?:div|section|p)>/i)?.[1]
+    ?? html.match(/<div[^>]+class=["'][^"']*(?:product-description|descricao-produto|description__content|woocommerce-product-details__short-description)[^"']*["'][^>]*>([\s\S]*?)<\/div>/i)?.[1]
+  if (bloco) bruto = textoLinhas(bloco)
+  if (!bruto && ld?.description) bruto = textoLinhas(String(ld.description))
+  if (!bruto) {
+    const m = html.match(/<meta[^>]+(?:property|name)=["'](?:og:)?description["'][^>]*content=["']([^"']{20,})["']/i)
+    if (m) bruto = texto(m[1])
+  }
+  if (!bruto) return { descricao: null, caracteristicas: [], composicao: null }
+  const descricao = bruto.slice(0, 4000)
+  const linhas = descricao.split('\n').map((l) => l.trim()).filter(Boolean)
+  const caracteristicas = unico(linhas.filter((l) => /^[-•*·]\s*/.test(l) || /^(composi[cç][aã]o|tecido|material|forro|modelagem|comprimento|lavagem|cuidados|origem)\s*:/i.test(l))
+    .map((l) => l.replace(/^[-•*·]\s*/, '').trim()).filter((l) => l.length >= 2 && l.length <= 200)).slice(0, 20)
+  const composicao = descricao.match(/composi[cç][aã]o\s*:?\s*([^\n]{3,160})/i)?.[1]?.trim() ?? null
+  return { descricao, caracteristicas, composicao }
+}
 
 /** Só sites públicos: http(s), sem IP de rede interna nem localhost (o endereço vem de um cadastro editável). */
 export function baseSegura(site: string): URL | null {
@@ -112,6 +145,7 @@ function produtoTray(html: string, url: string): Partial<Candidato> {
     referencia: d.reference ? String(d.reference) : null, modelo: d.model ? String(d.model) : null,
     skus, cores: unico(skus.map((s) => s.cor).filter((x): x is string => !!x)), tamanhos: unico(skus.map((s) => s.tamanho).filter((x): x is string => !!x)),
     fotos: fotos.slice(0, 12), disponivel: d.availability ? d.availability === 'YES' : null,
+    ...descricaoDe(html, ldProdutos(html)[0]),
   }
 }
 
@@ -127,6 +161,7 @@ export async function buscarTray(base: URL, termo: string): Promise<Candidato[]>
       nome: det.nome ?? c.nome, url: c.url, preco: det.preco ?? c.preco, preco_de: det.preco_de ?? null, referencia: det.referencia ?? null, modelo: det.modelo ?? null,
       cores: det.cores ?? [], tamanhos: det.tamanhos ?? [], skus: det.skus ?? [], fotos: det.fotos?.length ? det.fotos : (c.foto ? [c.foto] : []),
       disponivel: c.disponivel === false ? false : (det.disponivel ?? c.disponivel),
+      descricao: det.descricao ?? null, caracteristicas: det.caracteristicas ?? [], composicao: det.composicao ?? null,
     }
   }))
 }
@@ -147,6 +182,7 @@ export async function buscarShopify(base: URL, termo: string): Promise<Candidato
       nome: texto(String(p.title ?? '')), url, preco: num(p.price), preco_de: num(p.compare_at_price_max) && num(p.compare_at_price_max)! > (num(p.price) ?? 0) ? num(p.compare_at_price_max) : null,
       referencia: j.variants?.[0]?.sku ?? null, modelo: null, cores: [], tamanhos: unico(skus.map((s) => s.tamanho).filter((x): x is string => !!x)), skus,
       fotos: ((j.images ?? []) as string[]).map((f) => (f.startsWith('//') ? `https:${f}` : f)).slice(0, 8).concat(j.images ? [] : [p.image].filter(Boolean)), disponivel: p.available ?? null,
+      ...descricaoDe('', { description: j.description ?? p.body ?? '' }),
     }
   }))
 }
@@ -167,6 +203,7 @@ export async function buscarVtex(base: URL, termo: string): Promise<Candidato[]>
       referencia: p.productReference ?? null, modelo: null, cores: unico(skus.map((s) => s.cor).filter((x): x is string => !!x)),
       tamanhos: unico(skus.map((s) => s.tamanho).filter((x): x is string => !!x)), skus,
       fotos: unico(itens.flatMap((i) => (i.images ?? []).map((im: Record<string, any>) => String(im.imageUrl)))).slice(0, 8), disponivel: skus.some((s) => s.disponivel),
+      ...descricaoDe('', { description: p.description ?? '' }),
     }
   })
 }
@@ -244,6 +281,7 @@ export function produtoGenerico(html: string, url: string, base: URL): Candidato
     nome, url, preco: por ?? null, preco_de: de && por && de > por ? de : null, referencia: ld.sku ?? ld.mpn ?? ld.productID ?? null, modelo: null,
     cores: unico(skus.map((x) => x.cor).filter((x): x is string => !!x)), tamanhos: unico(skus.map((x) => x.tamanho).filter((x): x is string => !!x)),
     skus: skus.filter((x) => x.tamanho || x.cor || x.ean), fotos: fotos.slice(0, 12), disponivel: disp,
+    ...descricaoDe(html, ld),
   }
 }
 

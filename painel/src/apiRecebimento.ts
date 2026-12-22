@@ -26,7 +26,9 @@ export interface RecebimentoResumo {
   qtd_caixas: number | null; pecas: number; etiquetadas: number; pendentes: number; liberar_venda_antes_conciliar: boolean
 }
 /** path: caminho no bucket privado; para tipo 'site' é a URL da foto no site do fabricante. */
-export interface Foto { path: string; tipo: 'etiqueta' | 'peca' | 'site' }
+/** Foto da captura. Etiqueta e peça: caminho no bucket privado recebimento-fotos. Site: URL pública no bucket do catálogo
+ *  (pecas-fotos) com o caminho em `catalogo`, ou só o link do site quando a cópia falhou. */
+export interface Foto { path: string; tipo: 'etiqueta' | 'peca' | 'site'; catalogo?: string }
 export interface UnidadeCaptura { id: string; codigo: string; estado: string; numero_curto: number | null; etiqueta_estado: string | null; qtd_impressoes: number | null }
 export interface DadosCaptura {
   codigo_barras?: string | null; tipo_codigo?: string | null; fotos?: Foto[]; referencia_fabricante?: string | null
@@ -35,6 +37,8 @@ export interface DadosCaptura {
   preco_original?: number | null; preco_original_fonte?: FontePreco | null; preco_original_url?: string | null
   custo_unit?: number | null; custo_provisorio?: boolean; preco_venda?: number | null; exibir_preco_original?: boolean
   origem_sugestao?: OrigemSugestao | null; peca_id?: string | null; variacao_id?: string | null
+  /** Descrição do produto (site ou planilha do fornecedor); vai para a peça ao etiquetar, se ela ainda não tem (0107a). */
+  descricao?: string | null
   /** leitura.ean_site: EAN do tamanho no site do fabricante quando difere do código bipado (código adicional). */
   leitura?: Record<string, unknown>
 }
@@ -46,7 +50,7 @@ export interface Captura extends Required<Pick<DadosCaptura, 'fotos'>> {
   preco_original: number | null; preco_original_fonte: FontePreco | null; preco_original_url: string | null
   custo_unit: number | null; custo_provisorio: boolean; preco_venda: number | null; exibir_preco_original: boolean
   origem_sugestao: OrigemSugestao | null; peca_id: string | null; variacao_id: string | null; peca_codigo: string | null
-  leitura: Record<string, unknown> | null
+  leitura: Record<string, unknown> | null; descricao?: string | null
   unidades: UnidadeCaptura[]; criado_em: string
 }
 export interface Recebimento {
@@ -68,6 +72,19 @@ export interface SkuSite { nome: string; cor: string | null; tamanho: string | n
 export interface CandidatoSite {
   nome: string; url: string; preco: number | null; preco_de: number | null; referencia: string | null; modelo: string | null
   cores: string[]; tamanhos: string[]; skus: SkuSite[]; fotos: string[]; disponivel: boolean | null
+  descricao?: string | null; caracteristicas?: string[]; composicao?: string | null
+  /** 'planilha' = veio da planilha importada do fornecedor (0107a); sem valor = site */
+  origem?: 'site' | 'planilha'
+}
+export type DestinoFotos = { recebimento: string } | { peca: string }
+export interface DadosPecaFornecedor {
+  id: string; codigo: string; nome: string; marca: string | null; descricao: string | null; referencia_fabricante: string | null; url_fabricante: string | null
+  fotos: { url: string; path?: string }[]; fornecedores: { id: string; nome: string }[]
+  variacoes: { id: string; tamanho: string; preco_original: number | null; preco_original_fonte: FontePreco | null; eans: string[] }[]
+}
+export interface EnriquecerPeca {
+  descricao?: string; referencia_fabricante?: string; url_fabricante?: string; fotos?: { url: string; path?: string }[]
+  preco_original_fonte?: FontePreco; variacoes?: { tamanho: string; preco_original?: number | null; ean?: string | null }[]; fornecedor_parceiro_id?: string | null
 }
 export interface BuscaSite { termo: string; plataforma: string | null; link_busca: string; candidatos: CandidatoSite[]; aviso: string | null; do_cache?: boolean }
 /** Inventário (0105a): peça já cadastrada achada pelo código da etiqueta antiga, SKU, código de barras, referência ou nome. */
@@ -79,7 +96,9 @@ export interface ItemInventario {
 }
 export interface BuscaInventario { modo: 'unidade' | 'variacao' | 'codigo_barras' | 'peca' | 'nome' | 'vazio'; itens: ItemInventario[] }
 export interface Divergencia { variacao_id: string; variacao_codigo: string; nome: string; tamanho: string; contadas: number; nao_encontradas: number; codigos_nao_encontrados: string[] }
-export interface LinhaCatalogo { referencia?: string; codigo_barras?: string; nome?: string; cor?: string; tamanho?: string; preco?: string; url?: string }
+export interface LinhaCatalogo { referencia?: string; codigo_barras?: string; nome?: string; cor?: string; tamanho?: string; preco?: string; url?: string
+  /** 0107a: descrição do produto e links das fotos (separados por vírgula, ponto e vírgula ou espaço) */
+  descricao?: string; fotos?: string }
 
 const e = (empresa: string) => ({ p_empresa: empresa })
 
@@ -117,9 +136,18 @@ export const apiRecebimento = {
   inventarioDivergencias: (empresa: string, recebimento: string) => rpc<Divergencia[]>('inventario_divergencias', { ...e(empresa), p_recebimento: recebimento }),
   /** Edge Function recebimento-site: procura o modelo no site do fabricante configurado no fornecedor. */
   buscarSite: (empresa: string, parceiro: string, termo: string) => funcao<BuscaSite>('recebimento-site', { empresa, parceiro, termo }),
-  /** Copia as fotos escolhidas no site para o bucket privado do recebimento; path null = não deu para copiar aquela. */
-  fotosDoSite: (empresa: string, parceiro: string, recebimento: string, urls: string[]) =>
-    funcao<{ fotos: { url: string; path: string | null }[] }>('recebimento-site', { acao: 'fotos', empresa, parceiro, recebimento, urls }),
+  /** Copia as fotos de produto escolhidas para o bucket do catálogo (pecas-fotos): na pasta do recebimento (vão para a peça ao
+   *  etiquetar) ou direto na pasta da peça. path/publico null = não deu para copiar aquela. */
+  fotosDoSite: (empresa: string, parceiro: string, destino: DestinoFotos, urls: string[]) =>
+    funcao<{ fotos: { url: string; path: string | null; publico?: string | null }[] }>('recebimento-site', { acao: 'fotos', empresa, parceiro, ...destino, urls }),
+  /** Planilha importada do fornecedor, no mesmo formato dos resultados do site (0107a). */
+  buscarPlanilha: (empresa: string, parceiro: string, texto: string) =>
+    rpc<{ termo: string; candidatos: CandidatoSite[] }>('fornecedor_catalogo_buscar', { ...e(empresa), p_parceiro: parceiro, p_texto: texto }),
+  /** Ficha da peça para enriquecer: descrição, referência, link, fotos, fornecedores ligados e preço original/EANs por tamanho. */
+  pecaDadosFornecedor: (empresa: string, peca: string) => rpc<DadosPecaFornecedor>('peca_dados_fornecedor', { ...e(empresa), p_peca: peca }),
+  /** Aplica na peça; sobrescrever = false só preenche o vazio. Fotos são sempre acrescentadas. */
+  pecaEnriquecer: (empresa: string, peca: string, dados: EnriquecerPeca, sobrescrever: boolean) =>
+    rpc<{ alterados: string[]; variacoes_atualizadas: number; codigos_ligados: number }>('peca_enriquecer', { ...e(empresa), p_peca: peca, p_dados: dados, p_sobrescrever: sobrescrever }),
 }
 
 // Fotos: bucket PRIVADO (a foto da etiqueta mostra o preço de fábrica). Caminho empresa/recebimento/uuid.jpg; exibição por URL assinada.

@@ -10,6 +10,7 @@ import { useEstadoTela } from '../abas'
 import { consultarPeca } from '../apiConsulta'
 import LerEtiqueta from '../LerEtiqueta'
 import { abrirInventario } from '../apiRecebimento'
+import EnriquecerPeca from '../EnriquecerPeca'
 import { etiquetaHtml, imprimirRolo, larguraDoRolo, LIMITES, MEDIDAS_PADRAO, normalizarMedidas, qrLegivel, RODAPE_PADRAO, type MedidasRolo } from '../etiquetaRolo'
 import { reduzirFoto } from '../fotos'
 import { GRUPOS_TAMANHO, tamLabel } from '../tamanhos'
@@ -438,7 +439,7 @@ function MedidasForm({ ctx, tipo, variacao, tamanho, inicial, onFechar, onSalvo 
 function PecaDetalheModal({ ctx, id, abaInicial, onFechar }: { ctx: Contexto; id: string; abaInicial: AbaPeca; onFechar: () => void }) {
   const { dados, erro, recarregar } = useCarregar(() => api.peca(ctx.empresa, id), [ctx.empresa, id])
   const [aba, setAba] = useState<AbaPeca>(abaInicial)
-  const [acao, setAcao] = useState<'editar' | 'variacao' | 'vinculo' | { unidades: string } | { medidas: string } | null>(null)
+  const [acao, setAcao] = useState<'editar' | 'variacao' | 'vinculo' | 'enriquecer' | { unidades: string } | { medidas: string } | null>(null)
   const tg = useTiposGrade(ctx.empresa)
   const tipo = dados?.peca.tipo_grade_id ? tg.tipos?.find((t) => t.id === dados.peca.tipo_grade_id) : undefined
   const unidadesTotal = dados ? dados.variacoes.reduce((s, va) => s + va.unidades.length, 0) : undefined
@@ -457,12 +458,13 @@ function PecaDetalheModal({ ctx, id, abaInicial, onFechar }: { ctx: Contexto; id
             { id: 'etiquetas', rotulo: 'Etiquetas (QR)', contagem: unidadesTotal },
             { id: 'campanhas', rotulo: 'Campanhas' },
           ]} />
-          {aba === 'dados' && <DadosAba ctx={ctx} dados={dados} tipo={tipo} onEditar={() => setAcao('editar')} onVincular={() => setAcao('vinculo')} onDesvincular={async () => { await apiGrades.vincular(ctx.empresa, id, null); recarregar() }} />}
+          {aba === 'dados' && <DadosAba ctx={ctx} dados={dados} tipo={tipo} onEditar={() => setAcao('editar')} onEnriquecer={() => setAcao('enriquecer')} onVincular={() => setAcao('vinculo')} onDesvincular={async () => { await apiGrades.vincular(ctx.empresa, id, null); recarregar() }} />}
           {aba === 'grade' && <GradeAba ctx={ctx} dados={dados} tipo={tipo} onNovoTamanho={() => setAcao('variacao')} onUnidades={(va) => setAcao({ unidades: va })} onMedidas={(va) => setAcao({ medidas: va })} />}
           {aba === 'fotos' && <FotosAba ctx={ctx} peca={id} fotosIniciais={fotos} onMudou={recarregar} />}
           {aba === 'etiquetas' && <EtiquetasAba empresa={ctx.empresa} dados={dados} irParaGrade={() => setAba('grade')} />}
           {aba === 'campanhas' && <CampanhasAba ctx={ctx} peca={id} />}
           {acao === 'editar' && <PecaForm ctx={ctx} peca={{ ...dados.peca }} onFechar={() => setAcao(null)} onSalvo={() => { setAcao(null); recarregar() }} />}
+          {acao === 'enriquecer' && <EnriquecerPeca ctx={ctx} peca={id} onFechar={() => setAcao(null)} onFeito={recarregar} />}
           {acao === 'vinculo' && <VinculoBlingForm ctx={ctx} peca={id} onFechar={() => setAcao(null)} onSalvo={() => { setAcao(null); recarregar() }} />}
           {acao && typeof acao === 'object' && 'medidas' in acao && tipo && (() => { const va = dados.variacoes.find((x) => x.id === acao.medidas); return va ? <MedidasForm ctx={ctx} tipo={tipo} variacao={va.id} tamanho={tamLabel(va.tamanho)} inicial={(va.atributos ?? {}) as Atributos} onFechar={() => setAcao(null)} onSalvo={() => { setAcao(null); recarregar() }} /> : null })()}
           {acao === 'variacao' && <VariacaoForm tipo={tipo} ctx={ctx} peca={id} usados={dados.variacoes.map((x) => x.tamanho)} onFechar={() => setAcao(null)} onSalvo={() => { setAcao(null); recarregar() }} />}
@@ -474,7 +476,7 @@ function PecaDetalheModal({ ctx, id, abaInicial, onFechar }: { ctx: Contexto; id
   )
 }
 
-function DadosAba({ ctx, dados, tipo, onEditar, onVincular, onDesvincular }: { ctx: Contexto; dados: PecaDetalhe; tipo?: TipoGrade; onEditar: () => void; onVincular: () => void; onDesvincular: () => Promise<void> }) {
+function DadosAba({ ctx, dados, tipo, onEditar, onEnriquecer, onVincular, onDesvincular }: { ctx: Contexto; dados: PecaDetalhe; tipo?: TipoGrade; onEditar: () => void; onEnriquecer: () => void; onVincular: () => void; onDesvincular: () => Promise<void> }) {
   const p = dados.peca
   const m = margem(p.preco_tabela, p.custo)
   return (
@@ -494,8 +496,9 @@ function DadosAba({ ctx, dados, tipo, onEditar, onVincular, onDesvincular }: { c
         <div><dt>Bling</dt><dd>{dados.bling ? <>{dados.bling.nome ?? dados.bling.bling_id} <code>{dados.bling.codigo ?? dados.bling.bling_id}</code></> : 'Não vinculada'}</dd></div>
         <div><dt>Última alteração</dt><dd>{data(p.atualizado_em)}</dd></div>
       </dl>
-      {p.descricao ? <p>{p.descricao}</p> : <p className="sub">Sem descrição.</p>}
+      {p.descricao ? <p style={{ whiteSpace: 'pre-line' }}>{p.descricao}</p> : <p className="sub">Sem descrição.</p>}
       {ctx.podeCatalogo && <div className="acoes-topo"><button className="sec" onClick={onEditar}>Editar dados</button>
+        <button className="sec" onClick={onEnriquecer} title="Busca a peça no site e na planilha do fornecedor e completa descrição, referência, fotos e preço original">🔎 Enriquecer com o fornecedor</button>
         {dados.bling ? <button className="sec" onClick={() => { void onDesvincular() }}>Desvincular do Bling</button> : <button className="sec" onClick={onVincular}>Vincular ao Bling</button>}</div>}
     </div>
   )

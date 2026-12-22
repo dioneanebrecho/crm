@@ -33,6 +33,7 @@ export const AJUDA: Record<string, Verbete> = {
     casoDeUso:
       'Chegou um lote novo: você cadastra a peça, define a grade (P, M, G), informa o custo pela nota de entrada e o preço com a margem mínima. Ao salvar com grade, o painel oferece gerar as etiquetas com QR e número curto.',
     dicas: [
+      'Na ficha da peça, “🔎 Enriquecer com o fornecedor” busca a peça no site e na planilha do fornecedor (pela referência ou pelo nome) e mostra o que muda: o que está vazio é preenchido; o que já existe fica, a não ser que você toque em “Trocar”. Traz descrição, referência, página do produto, fotos (acrescentadas, nunca apagadas), preço original e o código de barras de cada tamanho.',
       'Na aba Etiquetas (QR) da peça você imprime direto do navegador, no tamanho do rolo da loja. Confira as medidas do rolo antes da primeira impressão; elas ficam guardadas naquele computador.',
       'Ler o QR com a câmera do celular abre a ficha da peça com marca, grade, preço, características e fotos. É preciso estar com o login do painel.',
       'Clique em Ler etiqueta, ao lado da busca, para achar a peça pela câmera. O leitor USB também funciona no campo de busca.',
@@ -495,6 +496,7 @@ export const AJUDA: Record<string, Verbete> = {
       'Na busca no site, sem fornecedor na sessão (inventário) você escolhe o fornecedor ali mesmo. Se o código bipado não existir no site (código interno da etiqueta), busque pelo nome do modelo. Ao usar o produto, as fotos escolhidas são copiadas para o CRM e a grade do site (tamanhos com o código de barras de cada um) aparece como botões no tamanho.',
       'No celular, a câmera abre em tela cheia, com lanterna quando o aparelho tem; ao ler o código ela vibra e fecha sozinha.',
       'Na mesma leitura, o painel também lê os textos da etiqueta do fabricante (tipo e modelo, Ref, cor, tamanho e o número que parece preço), no próprio aparelho. Se o código não está no sistema, aparece um cartão logo abaixo da câmera com “Lido: …” (toque para corrigir) e o botão para buscar o modelo no site do fornecedor; havendo site, a busca abre sozinha. Ao escolher o produto, o tamanho e a cor lidos já vêm marcados na grade e dá para escolher entre o preço do site e o da etiqueta. A “Foto da etiqueta” faz o mesmo.',
+      'A busca no fornecedor mostra juntos os resultados do site e da planilha importada (marcados “planilha”). Ao usar um produto, a descrição vem para o cadastro (dá para editar) e as fotos escolhidas são copiadas para o catálogo; ao etiquetar, a peça recebe descrição e fotos se ainda não tiver.',
       'Ctrl/⌘ + Enter em qualquer campo do formulário é o mesmo que “Salvar e imprimir”.',
       '“Salvar pendente” guarda a captura sem etiqueta (falta preço, custo ou grupo). Pendentes impedem finalizar: etiquete ou descarte antes.',
       '“Repetir última” copia os dados da captura anterior (mesmo modelo, outro tamanho ou outra cor): ajuste o tamanho e a quantidade e salve.',
