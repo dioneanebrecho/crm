@@ -71,7 +71,7 @@ function Ficha({ empresa, d }: { empresa: string; d: PecaConsultada }) {
           <dl className="ficha">{caracteristicas.map((c) => <div key={c.k}><dt>{c.rotulo}</dt><dd>{c.valor}</dd></div>)}</dl></>}
         {p.descricao && <><h3>Descrição</h3><p className="consulta-desc">{p.descricao}</p></>}
         {d.grade.length > 1 && <><h3>Outros tamanhos</h3>
-          <p>{d.grade.filter((g) => g.tamanho !== d.tamanho).map((g) => `${tamLabel(g.tamanho)}: ${g.disponiveis || 'sem'} em estoque`).join(' · ')}</p></>}
+          <p>{d.grade.filter((g) => g.tamanho !== d.tamanho).map((g) => `${tamLabel(g.tamanho)}: ${g.disponiveis ? `${g.disponiveis} em estoque` : 'sem estoque'}`).join(' · ')}</p></>}
         <p className="sub">Unidade <code>{d.unidade.codigo}</code></p>
       </div>
     </article>
