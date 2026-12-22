@@ -140,3 +140,18 @@ export function imprimirRolo(etiquetas: Etiqueta[], m: MedidasRolo, rodape: stri
   window.setTimeout(() => { if (!w.closed) { w.focus(); w.print() } }, 300)
   return true
 }
+
+/** Medidas do rolo e aviso do rodapé guardados neste navegador pela aba Etiquetas da peça (as mesmas chaves). */
+export function configRoloSalva(empresa: string): { medidas: MedidasRolo; rodape: string } {
+  let medidas = MEDIDAS_PADRAO, rodape = RODAPE_PADRAO
+  try { medidas = normalizarMedidas(JSON.parse(localStorage.getItem(`etq_rolo_${empresa}`) ?? 'null')) } catch { /* padrão */ }
+  try { rodape = localStorage.getItem(`etq_rodape_${empresa}`) ?? RODAPE_PADRAO } catch { /* padrão */ }
+  return { medidas, rodape }
+}
+
+/** Para imprimir depois de uma chamada ao banco: abra a janela no clique (senão o navegador bloqueia) e escreva depois. */
+export const abrirJanelaRolo = (): Window | null => window.open('', '_blank', 'width=720,height=800')
+export function imprimirNaJanela(w: Window, etiquetas: Etiqueta[], m: MedidasRolo, rodape: string) {
+  w.document.open(); w.document.write(documentoRolo(etiquetas, m, rodape)); w.document.close()
+  window.setTimeout(() => { if (!w.closed) { w.focus(); w.print() } }, 300)
+}

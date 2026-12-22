@@ -1,4 +1,4 @@
-import { rpc } from './api'
+import { funcao, rpc } from './api'
 import { supabase } from './supabase'
 import { reduzirFoto } from './fotos'
 
@@ -24,7 +24,8 @@ export interface RecebimentoResumo {
   id: string; numero: number; fornecedor_nome: string | null; cenario: Cenario; status: StatusRecebimento; criado_em: string
   qtd_caixas: number | null; pecas: number; etiquetadas: number; pendentes: number; liberar_venda_antes_conciliar: boolean
 }
-export interface Foto { path: string; tipo: 'etiqueta' | 'peca' }
+/** path: caminho no bucket privado; para tipo 'site' é a URL da foto no site do fabricante. */
+export interface Foto { path: string; tipo: 'etiqueta' | 'peca' | 'site' }
 export interface UnidadeCaptura { id: string; codigo: string; estado: string; numero_curto: number | null; etiqueta_estado: string | null; qtd_impressoes: number | null }
 export interface DadosCaptura {
   codigo_barras?: string | null; tipo_codigo?: string | null; fotos?: Foto[]; referencia_fabricante?: string | null
@@ -59,6 +60,12 @@ export interface Sugestao {
 }
 export interface Classificacao { grupo_id: string | null; grupo_nome: string | null; marca: string | null; cor: string | null; caracteristicas: Record<string, string> }
 export interface PrecoSugerido { pela_margem: number | null; pelo_original: number | null; sugerido: number | null; regra: 'margem' | 'desconto_original'; margem_pct?: number | null; pct_desconto_original?: number | null }
+export interface SkuSite { nome: string; cor: string | null; tamanho: string | null; ean: string | null; preco: number | null; disponivel: boolean | null }
+export interface CandidatoSite {
+  nome: string; url: string; preco: number | null; preco_de: number | null; referencia: string | null; modelo: string | null
+  cores: string[]; tamanhos: string[]; skus: SkuSite[]; fotos: string[]; disponivel: boolean | null
+}
+export interface BuscaSite { termo: string; plataforma: string | null; link_busca: string; candidatos: CandidatoSite[]; aviso: string | null; do_cache?: boolean }
 export interface LinhaCatalogo { referencia?: string; codigo_barras?: string; nome?: string; cor?: string; tamanho?: string; preco?: string; url?: string }
 
 const e = (empresa: string) => ({ p_empresa: empresa })
@@ -92,6 +99,8 @@ export const apiRecebimento = {
   finalizar: (empresa: string, id: string) => rpc<unknown>('recebimento_finalizar', { ...e(empresa), p_recebimento: id }),
   reabrir: (empresa: string, id: string) => rpc<unknown>('recebimento_reabrir', { ...e(empresa), p_recebimento: id }),
   cancelar: (empresa: string, id: string) => rpc<unknown>('recebimento_cancelar', { ...e(empresa), p_recebimento: id }),
+  /** Edge Function recebimento-site: procura o modelo no site do fabricante configurado no fornecedor. */
+  buscarSite: (empresa: string, parceiro: string, termo: string) => funcao<BuscaSite>('recebimento-site', { empresa, parceiro, termo }),
 }
 
 // Fotos: bucket PRIVADO (a foto da etiqueta mostra o preço de fábrica). Caminho empresa/recebimento/uuid.jpg; exibição por URL assinada.
@@ -106,6 +115,7 @@ export async function enviarFotoRecebimento(empresa: string, recebimento: string
 const cacheUrl = new Map<string, { url: string; ate: number }>()
 export async function urlsAssinadas(paths: string[]): Promise<Record<string, string>> {
   const agora = Date.now(); const saida: Record<string, string> = {}
+  paths = paths.filter((p) => !/^https?:\/\//.test(p))   // foto do site do fabricante: já é uma URL pública
   const faltam = paths.filter((p) => { const c = cacheUrl.get(p); if (c && c.ate > agora) { saida[p] = c.url; return false } return true })
   if (faltam.length) {
     const { data } = await supabase.storage.from(BUCKET).createSignedUrls(faltam, 3600)

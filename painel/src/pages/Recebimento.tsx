@@ -2,23 +2,25 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Contexto } from '../App'
 import { api, brl, type Local } from '../api'
 import {
-  apiRecebimento, enviarFotoRecebimento, linkFabricante, urlsAssinadas,
-  type Captura, type Cenario, type CfgFornecedor, type DadosCaptura, type FontePreco, type FornecedorRec, type Foto,
+  apiRecebimento, enviarFotoRecebimento, urlsAssinadas,
+  type BuscaSite, type CandidatoSite, type Captura, type SkuSite, type Cenario, type CfgFornecedor, type DadosCaptura, type FontePreco, type FornecedorRec, type Foto,
   type LinhaCatalogo, type OrigemSugestao, type PrecoSugerido, type Recebimento as Rec, type RecebimentoResumo, type Sugestao,
 } from '../apiRecebimento'
-import { apiImpressao } from '../apiImpressao'
+import { abrirJanelaRolo, configRoloSalva, imprimirNaJanela, imprimirRolo, type Etiqueta } from '../etiquetaRolo'
+import { tamLabel } from '../tamanhos'
 import { apiGrupos } from '../apiGrupos'
 import { ComboBusca, type OpcaoCombo } from '../ComboBusca'
 import { MarcaInput } from '../CampoMarca'
-import { bipeErro, bipeOk, lerCodigoDaFoto } from '../LeitorCodigo'
+import { bipeErro, bipeOk, FORMATOS_FABRICANTE, lerCodigoDaFoto } from '../LeitorCodigo'
+import LerEtiqueta from '../LerEtiqueta'
 import { useEstadoTela } from '../abas'
-import { ModalImprimir } from './Etiquetas'
 import { Campo, Modal, Titulo, useCarregar, Vazio } from '../ui'
 
 // Recebimento físico (pedido do recebimento por captura): a caixa chega, cada peça é bipada pelo coletor (que funciona
 // como teclado) ou fotografada pela câmera do celular, o formulário se preenche pela base, por capturas anteriores ou pela
-// planilha do fornecedor, e "Salvar e imprimir" cria a peça, as unidades (em recebimento) e manda a etiqueta para a fila.
-// A câmera usa <input type="file" capture>, não getUserMedia: funciona no celular abrindo o painel por http na rede local.
+// planilha do fornecedor ou pelo site do fabricante (Edge Function recebimento-site), e "Salvar e imprimir" cria a peça e as
+// unidades (em recebimento) e imprime a etiqueta do rolo 110 × 30 (o mesmo desenho e as mesmas medidas da aba Etiquetas da peça).
+// Câmera: leitura ao vivo (getUserMedia, só em https) e foto da etiqueta (<input capture>, funciona por http na rede local).
 
 const CSS = `
 .rf .cx { background: var(--card); border: 1px solid var(--borda); border-radius: 12px; padding: .8rem .9rem; margin: 0 0 .8rem; }
@@ -80,6 +82,16 @@ const CSS = `
 .modal .resultados { list-style: none; margin: .3rem 0 0; padding: 0; max-height: 260px; overflow-y: auto; border: 1px solid var(--borda); border-radius: 8px; }
 .modal .mapa { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: .5rem; }
 .modal .prev { font-size: .8rem; }
+.modal .site-lista { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; gap: .4rem; }
+.modal .site-item { display: grid; grid-template-columns: 72px 1fr; gap: .6rem; padding: .5rem; border: 1px solid var(--borda); border-radius: 10px; cursor: pointer; text-align: left; background: var(--card); color: var(--txt); width: 100%; }
+.modal .site-item.sel { border-color: var(--marca); background: var(--marca-suave); }
+.modal .site-item img, .modal .site-item .sem { width: 72px; height: 96px; object-fit: cover; border-radius: 8px; background: var(--card2); }
+.modal .site-fotos { display: flex; gap: .4rem; flex-wrap: wrap; margin: .4rem 0; }
+.modal .site-fotos button { padding: 0; border: 2px solid transparent; border-radius: 8px; background: none; }
+.modal .site-fotos button.sel { border-color: var(--marca); }
+.modal .site-fotos img { width: 64px; height: 84px; object-fit: cover; border-radius: 6px; display: block; }
+.modal .confere { color: var(--ok); font-weight: 700; font-size: .85rem; }
+.rf .un code.ok { outline: 1px solid var(--ok); }
 `
 
 const CENARIO: Record<Cenario, string> = { xml: 'Com NF-e (XML)', simbolica: 'Nota simbólica', sem_nota: 'Sem nota' }
@@ -105,6 +117,28 @@ const dh = (v: string | null | undefined) => (v ? new Date(v).toLocaleString('pt
 const tipoPorCodigo = (c: string): string | null => (/^\d{13}$/.test(c) ? 'ean_13' : /^\d{8}$/.test(c) ? 'ean_8' : /^\d{12}$/.test(c) ? 'upc_a' : c ? 'code_128' : null)
 const temPapel = (ctx: Contexto, ...p: string[]) => ctx.papeis.some((x) => x === 'superadmin' || p.includes(x))
 const msg = (e: unknown) => (e as Error)?.message ?? String(e)
+const ehUrl = (p: string) => /^https?:\/\//.test(p)
+const tamanhoDoSite = (t: string | null | undefined) => {
+  const x = (t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, '')
+  return x === 'U' || x === 'UNICO' || x === 'TAMANHOUNICO' ? 'UNICO' : x.slice(0, 8)
+}
+
+// Etiquetas do rolo: impressas pelo navegador (como na aba Etiquetas da peça), então o banco não registra a impressão.
+// Este aparelho lembra o que já imprimiu em cada recebimento, para o botão "Imprimir não impressas".
+const chaveImpressas = (rec: string) => `rec_impressas_${rec}`
+function lerImpressas(rec: string): Set<string> { try { return new Set(JSON.parse(lembrar(chaveImpressas(rec)) ?? '[]') as string[]) } catch { return new Set() } }
+function marcarImpressas(rec: string, ids: string[]) { const s = lerImpressas(rec); ids.forEach((i) => s.add(i)); lembrar(chaveImpressas(rec), JSON.stringify([...s])) }
+const etiquetasDe = (c: Captura, so?: Set<string>): (Etiqueta & { id: string })[] => c.unidades.filter((u) => !so || so.has(u.id))
+  .map((u) => ({ id: u.id, codigo: u.codigo, titulo: c.nome ?? '', tamanho: tamLabel(c.tamanho ?? ''), preco: c.preco_venda == null ? null : brl(c.preco_venda) }))
+/** Imprime já (chamar no clique). Devolve false se o navegador bloqueou a janela. */
+function imprimirAgora(empresa: string, rec: string, lista: (Etiqueta & { id: string })[]): boolean {
+  if (!lista.length) return true
+  const { medidas, rodape } = configRoloSalva(empresa)
+  if (!imprimirRolo(lista, medidas, rodape)) return false
+  marcarImpressas(rec, lista.map((e) => e.id))
+  return true
+}
+const BLOQUEADA = 'O navegador bloqueou a janela de impressão. Libere pop-ups para este endereço e use “Imprimir não impressas”.'
 
 export default function Recebimento({ ctx }: { ctx: Contexto }) {
   const [aberto, setAberto] = useEstadoTela<string | null>('recebimento.aberto', null)
@@ -265,11 +299,13 @@ const faltando = (f: Form) => [!f.nome.trim() && 'nome', !f.grupo_id && 'grupo',
 
 function Sessao({ ctx, id, pode, onVoltar }: { ctx: Contexto; id: string; pode: boolean; onVoltar: () => void }) {
   const r = useCarregar(() => apiRecebimento.obter(ctx.empresa, id), [ctx.empresa, id])
-  const imps = useCarregar(() => apiImpressao.impressoras(ctx.empresa), [ctx.empresa])
-  const [imp, setImpEstado] = useState<string>(() => lembrar(`rec_impressora_${ctx.empresa}`) ?? lembrar(`etq_impressora_${ctx.empresa}`) ?? '')
-  const ativas = (imps.dados ?? []).filter((i) => i.ativa)
-  const impressora = ativas.find((i) => i.id === imp)?.id ?? ativas[0]?.id ?? ''
-  const setImp = (v: string) => { setImpEstado(v); lembrar(`rec_impressora_${ctx.empresa}`, v) }
+  // no celular o padrão é não imprimir (a Argox fica no computador); a escolha fica lembrada neste aparelho
+  const [aqui, setAquiEstado] = useState<boolean>(() => {
+    const v = lembrar(`rec_imprimir_aqui_${ctx.empresa}`)
+    return v === null ? !window.matchMedia?.('(pointer: coarse)')?.matches : v === '1'
+  })
+  const setAqui = (v: boolean) => { setAquiEstado(v); lembrar(`rec_imprimir_aqui_${ctx.empresa}`, v ? '1' : '0') }
+  const [versaoImp, setVersaoImp] = useState(0)
   const [editar, setEditar] = useState<Captura | null>(null)
   const [cfgAberta, setCfgAberta] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
@@ -287,6 +323,10 @@ function Sessao({ ctx, id, pode, onVoltar }: { ctx: Contexto; id: string; pode: 
   const emRecebimento = d.capturas.some((c) => c.unidades.some((u) => u.estado === 'em_recebimento'))
   const capturando = d.status === 'aberta' && pode
   const podeCfg = temPapel(ctx, 'admin', 'gestor', 'rentabilidade')
+  const jaImpressas = lerImpressas(d.id)
+  void versaoImp
+  const naoImpressas = ativasCap.filter((c) => c.status === 'etiquetada').flatMap((c) => etiquetasDe(c).filter((e) => !jaImpressas.has(e.id)))
+  const imprimirPendentes = () => { setErro(null); if (!imprimirAgora(ctx.empresa, d.id, naoImpressas)) setErro(BLOQUEADA); setVersaoImp((v) => v + 1) }
 
   async function acao(fn: () => Promise<unknown>, ok?: string, pergunta?: string) {
     if (pergunta && !window.confirm(pergunta)) return
@@ -297,7 +337,7 @@ function Sessao({ ctx, id, pode, onVoltar }: { ctx: Contexto; id: string; pode: 
   return (
     <>
       <button className="link" onClick={onVoltar}>← Recebimentos</button>
-      <Titulo ajuda={<>Bipe ou fotografe cada peça. “Salvar e imprimir” grava, cria as unidades e manda a etiqueta para a fila da impressora escolhida.</>}>
+      <Titulo ajuda={<>Bipe ou fotografe cada peça. “Salvar e imprimir” grava, cria as unidades e imprime a etiqueta do rolo (mesmo desenho e medidas da aba Etiquetas da peça). No celular, deixe a impressão desligada e imprima depois no computador da Argox com “Imprimir não impressas”.</>}>
         Recebimento #{d.numero} · {d.fornecedor_nome ?? 'Sem fornecedor'}
       </Titulo>
       <div className="cx">
@@ -310,10 +350,8 @@ function Sessao({ ctx, id, pode, onVoltar }: { ctx: Contexto; id: string; pode: 
           {d.liberar_venda_antes_conciliar && <span>venda liberada</span>}
         </div>
         <div className="barra" style={{ margin: 0 }}>
-          <select value={impressora} onChange={(e) => setImp(e.target.value)} aria-label="Impressora" title="Impressora das etiquetas (fica lembrada neste aparelho)">
-            {ativas.length === 0 && <option value="">Sem impressora ativa</option>}
-            {ativas.map((i) => <option key={i.id} value={i.id}>🖨 {i.nome}{i.setor ? ` · ${i.setor}` : ''}</option>)}
-          </select>
+          <label className="chk" title="Fica lembrado neste aparelho"><input type="checkbox" checked={aqui} onChange={(e) => setAqui(e.target.checked)} /> 🖨 Imprimir ao salvar neste aparelho</label>
+          {naoImpressas.length > 0 && <button className="sec" onClick={imprimirPendentes}>Imprimir não impressas ({naoImpressas.length})</button>}
           {d.fornecedor_parceiro_id && <button className="sec" onClick={() => setCfgAberta(true)}>Fornecedor</button>}
           {pode && d.status === 'aberta' && <button disabled={ocupado} onClick={() => void acao(() => apiRecebimento.finalizar(ctx.empresa, id), 'Recebimento finalizado.', 'Finalizar a captura deste recebimento?')}>Finalizar</button>}
           {pode && d.status === 'capturada' && <button className="sec" disabled={ocupado} onClick={() => void acao(() => apiRecebimento.reabrir(ctx.empresa, id), 'Recebimento reaberto.')}>Reabrir</button>}
@@ -328,10 +366,10 @@ function Sessao({ ctx, id, pode, onVoltar }: { ctx: Contexto; id: string; pode: 
         {d.status === 'capturada' && <div className="aviso">Recebimento finalizado. Para capturar mais peças, use “Reabrir”.</div>}
       </div>
       {capturando && (
-        <FormCaptura key={editar?.id ?? 'nova'} ctx={ctx} rec={d} impressora={impressora} editando={editar}
+        <FormCaptura key={editar?.id ?? 'nova'} ctx={ctx} rec={d} imprimirAqui={aqui} editando={editar}
           ultima={d.capturas.find((c) => c.status !== 'descartada' && c.id !== editar?.id) ?? null}
-          onSalvo={() => { setEditar(null); r.recarregar() }} onCancelarEdicao={() => setEditar(null)} />)}
-      <ListaCapturas ctx={ctx} rec={d} pode={pode} onEditar={(c) => { setEditar(c); window.scrollTo({ top: 0, behavior: 'smooth' }) }} onMudou={r.recarregar} />
+          onSalvo={() => { setEditar(null); setVersaoImp((v) => v + 1); r.recarregar() }} onCancelarEdicao={() => setEditar(null)} />)}
+      <ListaCapturas ctx={ctx} rec={d} pode={pode} impressas={jaImpressas} onImpresso={() => setVersaoImp((v) => v + 1)} onEditar={(c) => { setEditar(c); window.scrollTo({ top: 0, behavior: 'smooth' }) }} onMudou={r.recarregar} />
       {cfgAberta && d.fornecedor_parceiro_id && (
         <ModalFornecedor ctx={ctx} parceiro={d.fornecedor_parceiro_id} nome={d.fornecedor_nome ?? ''} somenteLeitura={!podeCfg}
           onFechar={() => setCfgAberta(false)} onSalvo={() => { setCfgAberta(false); r.recarregar() }} />)}
@@ -341,8 +379,8 @@ function Sessao({ ctx, id, pode, onVoltar }: { ctx: Contexto; id: string; pode: 
 
 /* ───────────── Captura ───────────── */
 
-function FormCaptura({ ctx, rec, impressora, editando, ultima, onSalvo, onCancelarEdicao }: {
-  ctx: Contexto; rec: Rec; impressora: string; editando: Captura | null; ultima: Captura | null; onSalvo: () => void; onCancelarEdicao: () => void
+function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCancelarEdicao }: {
+  ctx: Contexto; rec: Rec; imprimirAqui: boolean; editando: Captura | null; ultima: Captura | null; onSalvo: () => void; onCancelarEdicao: () => void
 }) {
   const cfg = rec.fornecedor_cfg
   const grupos = useCarregar(() => apiGrupos.grupos(ctx.empresa), [ctx.empresa])
@@ -356,7 +394,7 @@ function FormCaptura({ ctx, rec, impressora, editando, ultima, onSalvo, onCancel
   const [enviandoFoto, setEnviandoFoto] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
-  const [imprimir, setImprimir] = useState<string[] | null>(null)
+  const [siteAberto, setSiteAberto] = useState(false)
   const [urls, setUrls] = useState<Record<string, string>>({})
   const codigoRef = useRef<HTMLInputElement>(null)
   const raiz = useRef<HTMLDivElement>(null)
@@ -378,7 +416,7 @@ function FormCaptura({ ctx, rec, impressora, editando, ultima, onSalvo, onCancel
     return () => window.removeEventListener('keydown', h, true)
   }, [])
   useEffect(() => {
-    const paths = f.fotos.map((x) => x.path).filter((p) => !urls[p])
+    const paths = f.fotos.map((x) => x.path).filter((p) => !urls[p] && !ehUrl(p))
     if (paths.length) void urlsAssinadas(paths).then((u) => setUrls((a) => ({ ...a, ...u })))
   }, [f.fotos, urls])
 
@@ -410,14 +448,15 @@ function FormCaptura({ ctx, rec, impressora, editando, ultima, onSalvo, onCancel
         return aplicarSugestao(s, { ...base, codigo: codigo ?? base.codigo, tipo_codigo: codigo ? (formato ?? (base.codigo.trim() === codigo ? base.tipo_codigo : null) ?? tipoPorCodigo(codigo)) : base.tipo_codigo })
       })
       bipeOk()
-      if (!s.encontrado) setAviso(codigo ? 'Código novo: preencha os dados da peça (o código fica aprendido quando a etiqueta for gerada).' : 'Referência não encontrada na planilha do fornecedor.')
+      const dicaSite = cfg?.site_url ? ' Use “Buscar no site do fabricante” pelo nome do modelo.' : ''
+      if (!s.encontrado) setAviso((codigo ? 'Código novo: preencha os dados da peça (o código fica aprendido quando a etiqueta for gerada).' : 'Referência não encontrada na planilha do fornecedor.') + dicaSite)
     } catch (e) { bipeErro(); setErro(msg(e)) } finally { setBuscando(false); focarCodigo() }
   }
 
-  async function classificar() {
-    if (!f.nome.trim() || f.grupo_id) return
+  async function classificar(nome = f.nome) {
+    if (!nome.trim() || f.grupo_id) return
     try {
-      const c = await apiRecebimento.classificar(ctx.empresa, f.nome.trim())
+      const c = await apiRecebimento.classificar(ctx.empresa, nome.trim())
       setF((x) => (x.grupo_id ? x : {
         ...x, grupo_id: c.grupo_id ?? '', tipo_grade_id: (c.grupo_id && grupoDe(c.grupo_id)?.tipo_grade_padrao_id) || x.tipo_grade_id,
         marca: x.marca || c.marca || '', cor: x.cor || c.cor || '', atributos: { ...(c.caracteristicas ?? {}), ...x.atributos },
@@ -458,35 +497,53 @@ function FormCaptura({ ctx, rec, impressora, editando, ultima, onSalvo, onCancel
 
   function limpar() { setF(vazio(cfg)); setSug(null); setPreco(null); setErro(null); setAviso(null); if (editando) onCancelarEdicao(); focarCodigo() }
 
-  async function salvar(imprimirAgora: boolean) {
+  async function salvar(etiquetar: boolean) {
     setErro(null); setAviso(null)
-    if (imprimirAgora) { const fl = faltando(f); if (fl.length) { setErro(`Para gerar a etiqueta, preencha: ${fl.join(', ')}.`); return } }
+    if (etiquetar) { const fl = faltando(f); if (fl.length) { setErro(`Para gerar a etiqueta, preencha: ${fl.join(', ')}.`); return } }
     else if (!f.codigo.trim() && !f.nome.trim() && f.fotos.length === 0) { setErro('Nada para salvar: leia o código, tire uma foto ou digite o nome.'); return }
+    // a janela de impressão precisa nascer no clique; as etiquetas são escritas nela quando o banco devolve as unidades
+    const janela = etiquetar && imprimirAqui ? abrirJanelaRolo() : null
+    if (janela) janela.document.write('<p style="font-family:sans-serif">Gerando as etiquetas…</p>')
     setSalvando(true)
     try {
       const c = await apiRecebimento.salvarCaptura(ctx.empresa, rec.id, f.id, paraDados(f))
       setF((x) => ({ ...x, id: c.id }))
-      if (!imprimirAgora) { setF(vazio(cfg)); setSug(null); setPreco(null); setAviso(`Captura #${c.seq} salva como pendente.`); onSalvo(); focarCodigo(); return }
+      if (!etiquetar) { setF(vazio(cfg)); setSug(null); setPreco(null); setAviso(`Captura #${c.seq} salva como pendente.`); onSalvo(); focarCodigo(); return }
       const et = await apiRecebimento.etiquetar(ctx.empresa, c.id)
       const ids = et.unidade_ids?.length ? et.unidade_ids : et.unidades.map((u) => u.id)
       const curtos = et.unidades.map((u) => u.numero_curto).filter((n) => n != null).join(', ')
-      let fila = ''
-      if (impressora && ids.length) {
-        const res = await apiImpressao.solicitar(ctx.empresa, ids, impressora, 1, null, false, null)
-        if (res.ok) fila = ` ${res.enfileiradas} etiqueta(s) na fila.`
-        else setImprimir(ids)
-      } else if (ids.length) setImprimir(ids)
+      let impresso = ' Etiqueta para imprimir depois (“Imprimir não impressas”).'
+      if (janela && !janela.closed) {
+        const { medidas, rodape } = configRoloSalva(ctx.empresa)
+        const lista = etiquetasDe(et)
+        imprimirNaJanela(janela, lista, medidas, rodape); marcarImpressas(rec.id, lista.map((x) => x.id))
+        impresso = ' Etiqueta enviada para a impressão.'
+      } else if (imprimirAqui) impresso = ` ${BLOQUEADA}`
       setF(vazio(cfg)); setSug(null); setPreco(null)
-      setAviso(`Captura #${c.seq} etiquetada (${ids.length} unidade(s)${curtos ? `, nº ${curtos}` : ''}).${fila}`)
+      setAviso(`Captura #${c.seq} etiquetada (${ids.length} unidade(s)${curtos ? `, nº ${curtos}` : ''}).${impresso}`)
       onSalvo()
-    } catch (e) { bipeErro(); setErro(msg(e)) } finally { setSalvando(false); focarCodigo() }
+    } catch (e) { janela?.close(); bipeErro(); setErro(msg(e)) } finally { setSalvando(false); focarCodigo() }
+  }
+
+  function usarDoSite(c: CandidatoSite, foto: string | null, sku: SkuSite | null) {
+    const orig = c.preco_de ?? c.preco
+    const nomeVazio = !f.nome.trim()
+    setF((x) => ({
+      ...x, nome: x.nome.trim() ? x.nome : c.nome, referencia: x.referencia.trim() ? x.referencia : (c.referencia ?? ''),
+      preco_original: orig != null ? txt(orig) : x.preco_original, preco_original_fonte: orig != null ? 'site' : x.preco_original_fonte,
+      preco_original_url: c.url, cor: x.cor.trim() ? x.cor : (sku?.cor ?? (c.cores.length === 1 ? c.cores[0] : '')),
+      tamanho: x.tamanho || (sku?.tamanho ? tamanhoDoSite(sku.tamanho) : ''),
+      fotos: foto && !x.fotos.some((p) => p.path === foto) ? [...x.fotos, { path: foto, tipo: 'site' }] : x.fotos,
+    }))
+    setSiteAberto(false)
+    setAviso(`Dados do site: ${c.nome}${orig != null ? `, preço original ${brl(orig)}` : ''}${sku ? `, tamanho ${sku.tamanho}` : ''}. Confira antes de salvar.`)
+    if (nomeVazio) void classificar(c.nome)
   }
 
   const original = num(f.preco_original), venda = num(f.preco_venda)
   const economia = original && venda && original > venda ? { r: original - venda, p: Math.round((1 - venda / original) * 100) } : null
   const site = sug?.site_url ?? cfg?.site_url ?? null
-  const termo = (sug?.busca_por ?? cfg?.busca_por) === 'referencia' ? f.referencia : f.nome
-  const link = linkFabricante(site, cfg?.plataforma, termo)
+  const termo = (sug?.busca_por ?? cfg?.busca_por) === 'referencia' ? (f.referencia || f.nome) : f.nome
   const tamanhoLivre = f.tamanho && !TAMANHOS.some(([, v]) => v === f.tamanho) ? f.tamanho : ''
 
   return (
@@ -502,7 +559,8 @@ function FormCaptura({ ctx, rec, impressora, editando, ultima, onSalvo, onCancel
         <button type="button" className="sec" disabled={!f.codigo.trim() || buscando} onClick={() => void buscar(f.codigo.trim(), null)}>Buscar</button>
       </div>
       <div className="cam">
-        <label className="botao-cam">📷 Ler pela câmera
+        {window.isSecureContext && <LerEtiqueta rotulo="📷 Ler pela câmera" formatos={FORMATOS_FABRICANTE} onLer={(c) => { if (c) void buscar(c, null) }} />}
+        <label className="botao-cam" title="Tira a foto da etiqueta do fabricante, lê o código de barras e guarda a foto">🏷 Foto da etiqueta
           <input type="file" accept="image/*" capture="environment" disabled={enviandoFoto} onChange={(e) => { void foto(e.target.files?.[0], 'etiqueta'); e.target.value = '' }} /></label>
         <label className="botao-cam">👕 Foto da peça
           <input type="file" accept="image/*" capture="environment" disabled={enviandoFoto} onChange={(e) => { void foto(e.target.files?.[0], 'peca'); e.target.value = '' }} /></label>
@@ -511,8 +569,8 @@ function FormCaptura({ ctx, rec, impressora, editando, ultima, onSalvo, onCancel
       {f.fotos.length > 0 && (
         <div className="fotos">{f.fotos.map((p) => (
           <span key={p.path} className="ft">
-            {urls[p.path] ? <a href={urls[p.path]} target="_blank" rel="noreferrer"><img src={urls[p.path]} alt={p.tipo === 'etiqueta' ? 'Foto da etiqueta' : 'Foto da peça'} /></a> : <span className="thumb" />}
-            <small>{p.tipo === 'etiqueta' ? 'etiqueta' : 'peça'}</small>
+            {(ehUrl(p.path) ? p.path : urls[p.path]) ? <a href={ehUrl(p.path) ? p.path : urls[p.path]} target="_blank" rel="noreferrer"><img src={ehUrl(p.path) ? p.path : urls[p.path]} alt={`Foto (${p.tipo})`} /></a> : <span className="thumb" />}
+            <small>{p.tipo === 'etiqueta' ? 'etiqueta' : p.tipo === 'site' ? 'site' : 'peça'}</small>
             <button type="button" className="sec" aria-label="Tirar foto da captura" onClick={() => set('fotos', f.fotos.filter((x) => x.path !== p.path))}>×</button>
           </span>))}</div>)}
       {aviso && <div className="aviso" role="status">{aviso}</div>}
@@ -540,7 +598,8 @@ function FormCaptura({ ctx, rec, impressora, editando, ultima, onSalvo, onCancel
           <div className="linha"><input inputMode="decimal" value={f.preco_original} onChange={(e) => setF((x) => ({ ...x, preco_original: e.target.value, preco_original_fonte: x.preco_original_fonte || 'manual' }))} placeholder="0,00" />
             <select value={f.preco_original_fonte} onChange={(e) => set('preco_original_fonte', e.target.value as FontePreco | '')} aria-label="Fonte do preço original">
               <option value="">Fonte…</option>{Object.entries(FONTE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
-          {link && <small><a href={link} target="_blank" rel="noreferrer" onClick={() => setF((x) => ({ ...x, preco_original_fonte: 'site', preco_original_url: x.preco_original_url || link }))}>Ver no site do fabricante ↗</a></small>}
+          {site && rec.fornecedor_parceiro_id && <button type="button" className="link" style={{ alignSelf: 'flex-start', padding: 0 }} onClick={() => setSiteAberto(true)}>🔎 Buscar no site do fabricante</button>}
+          {f.preco_original_url && <small><a href={f.preco_original_url} target="_blank" rel="noreferrer">Abrir a página usada ↗</a></small>}
         </div>
         <div className="campo"><span>Custo unitário</span>
           <input inputMode="decimal" value={f.custo} onChange={(e) => set('custo', e.target.value)} placeholder="0,00" />
@@ -564,16 +623,19 @@ function FormCaptura({ ctx, rec, impressora, editando, ultima, onSalvo, onCancel
         <button type="button" className="sec" disabled={salvando} onClick={() => void salvar(false)}>Salvar pendente</button>
         <button type="button" className="sec" disabled={salvando} onClick={limpar}>{editando ? 'Cancelar edição' : 'Limpar'}</button>
       </div>
-      {imprimir && <ModalImprimir ctx={ctx} unidades={imprimir} onFechar={() => { setImprimir(null); focarCodigo() }} onConcluido={() => { setImprimir(null); onSalvo(); focarCodigo() }} />}
+      {siteAberto && rec.fornecedor_parceiro_id && (
+        <ModalSite ctx={ctx} parceiro={rec.fornecedor_parceiro_id} termoInicial={termo} codigo={f.codigo.trim()}
+          onEscolher={usarDoSite} onFechar={() => { setSiteAberto(false); focarCodigo() }} />)}
     </div>
   )
 }
 
 /* ───────────── Capturas da sessão ───────────── */
 
-function ListaCapturas({ ctx, rec, pode, onEditar, onMudou }: { ctx: Contexto; rec: Rec; pode: boolean; onEditar: (c: Captura) => void; onMudou: () => void }) {
+function ListaCapturas({ ctx, rec, pode, impressas, onImpresso, onEditar, onMudou }: {
+  ctx: Contexto; rec: Rec; pode: boolean; impressas: Set<string>; onImpresso: () => void; onEditar: (c: Captura) => void; onMudou: () => void
+}) {
   const [urls, setUrls] = useState<Record<string, string>>({})
-  const [imprimir, setImprimir] = useState<string[] | null>(null)
   const [estornar, setEstornar] = useState<Captura | null>(null)
   const [erro, setErro] = useState<string | null>(null)
   const [verDescartadas, setVerDescartadas] = useState(false)
@@ -582,7 +644,7 @@ function ListaCapturas({ ctx, rec, pode, onEditar, onMudou }: { ctx: Contexto; r
   const lista = rec.capturas.filter((c) => verDescartadas || c.status !== 'descartada')
   const capa = (c: Captura) => (c.fotos.find((x) => x.tipo === 'peca') ?? c.fotos[0])?.path
   useEffect(() => {
-    const paths = rec.capturas.map(capa).filter((p): p is string => !!p)
+    const paths = rec.capturas.map(capa).filter((p): p is string => !!p && !ehUrl(p))
     if (paths.length) void urlsAssinadas(paths).then(setUrls)
   }, [rec.capturas])
   async function descartar(c: Captura) {
@@ -603,7 +665,7 @@ function ListaCapturas({ ctx, rec, pode, onEditar, onMudou }: { ctx: Contexto; r
         const pendente = c.status === 'capturada' || c.status === 'revisada'
         return (
           <div key={c.id} className="cap">
-            {p && urls[p] ? <a href={urls[p]} target="_blank" rel="noreferrer"><img className="thumb" src={urls[p]} alt="" /></a> : <span className="thumb" />}
+            {p && (ehUrl(p) ? p : urls[p]) ? <a href={ehUrl(p) ? p : urls[p]} target="_blank" rel="noreferrer"><img className="thumb" src={ehUrl(p) ? p : urls[p]} alt="" /></a> : <span className="thumb" />}
             <div>
               <div className="nm">#{c.seq} {c.nome ?? <span className="mudo">sem nome</span>} <span className={`st ${cls}`}>{rot}</span></div>
               <div className="mudo">
@@ -615,20 +677,106 @@ function ListaCapturas({ ctx, rec, pode, onEditar, onMudou }: { ctx: Contexto; r
                 {c.custo_unit != null && <> · custo {brl(c.custo_unit)}{c.custo_provisorio ? ' provisório' : ''}</>}
                 {c.peca_codigo && <> · <code>{c.peca_codigo}</code></>}
               </div>
-              {c.unidades.length > 0 && <div className="un">{c.unidades.map((u) => <code key={u.id} title={`${u.codigo} · ${u.estado}${u.etiqueta_estado ? ` · etiqueta ${u.etiqueta_estado}` : ''}`}>{u.numero_curto ?? u.codigo}</code>)}</div>}
+              {c.unidades.length > 0 && <div className="un">{c.unidades.map((u) => <code key={u.id} className={impressas.has(u.id) ? 'ok' : undefined} title={`${u.codigo} · ${u.estado}${impressas.has(u.id) ? ' · impressa neste aparelho' : ' · etiqueta ainda não impressa neste aparelho'}`}>{u.numero_curto ?? u.codigo}</code>)}</div>}
               {pode && editavel && (
                 <div className="ac">
                   {pendente && rec.status === 'aberta' && <button className="sec" onClick={() => onEditar(c)}>Editar</button>}
                   {pendente && <button className="sec" onClick={() => void descartar(c)}>Descartar</button>}
-                  {c.unidades.length > 0 && <button className="sec" onClick={() => setImprimir(c.unidades.map((u) => u.id))}>Reimprimir</button>}
+                  {c.unidades.length > 0 && <button className="sec" onClick={() => { setErro(null); if (!imprimirAgora(ctx.empresa, rec.id, etiquetasDe(c))) setErro(BLOQUEADA); onImpresso() }}>{c.unidades.every((u) => impressas.has(u.id)) ? 'Reimprimir' : 'Imprimir'}</button>}
                   {c.status === 'etiquetada' && gestor && <button className="sec" onClick={() => setEstornar(c)}>Estornar</button>}
                 </div>)}
             </div>
           </div>)
       })}
-      {imprimir && <ModalImprimir ctx={ctx} unidades={imprimir} onFechar={() => setImprimir(null)} onConcluido={() => { setImprimir(null); onMudou() }} />}
       {estornar && <ModalEstorno ctx={ctx} c={estornar} onFechar={() => setEstornar(null)} onFeito={() => { setEstornar(null); onMudou() }} />}
     </div>
+  )
+}
+
+/* ───────────── Busca no site do fabricante ───────────── */
+
+function ModalSite({ ctx, parceiro, termoInicial, codigo, onEscolher, onFechar }: {
+  ctx: Contexto; parceiro: string; termoInicial: string; codigo: string; onEscolher: (c: CandidatoSite, foto: string | null, sku: SkuSite | null) => void; onFechar: () => void
+}) {
+  const [termo, setTermo] = useState(termoInicial.trim())
+  const [res, setRes] = useState<BuscaSite | null>(null)
+  const [carregando, setCarregando] = useState(false)
+  const [erro, setErro] = useState<string | null>(null)
+  const [sel, setSel] = useState<number | null>(null)
+  const [foto, setFoto] = useState<string | null>(null)
+  const [skuSel, setSkuSel] = useState<string>('')
+  async function buscar(t = termo) {
+    if (t.trim().length < 2) { setErro('Digite o nome do modelo (ex.: Tarsila) ou a referência.'); return }
+    setErro(null); setCarregando(true); setSel(null)
+    try {
+      const r = await apiRecebimento.buscarSite(ctx.empresa, parceiro, t.trim())
+      setRes(r)
+      // o código bipado bate com o EAN de um tamanho publicado pela loja: já deixa esse produto e esse tamanho escolhidos
+      const i = codigo ? r.candidatos.findIndex((c) => c.skus.some((s) => s.ean === codigo)) : -1
+      if (i >= 0) escolher(i, r)
+      else if (r.candidatos.length === 1) escolher(0, r)
+    } catch (e) { setErro(msg(e)) } finally { setCarregando(false) }
+  }
+  function escolher(i: number, r = res) {
+    const c = r?.candidatos[i]; if (!c) return
+    setSel(i); setFoto(c.fotos[0] ?? null)
+    setSkuSel(c.skus.find((s) => codigo && s.ean === codigo)?.nome ?? '')
+  }
+  useEffect(() => { if (termoInicial.trim().length >= 2) void buscar(termoInicial) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const c = sel != null ? res?.candidatos[sel] : null
+  const sku = c?.skus.find((s) => s.nome === skuSel) ?? null
+  return (
+    <Modal titulo="Buscar no site do fabricante" larga onFechar={onFechar}>
+      <div className="form">
+        <div className="linha">
+          <input value={termo} onChange={(e) => setTermo(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void buscar() } }}
+            placeholder="Nome do modelo, ex.: Tarsila" aria-label="Termo da busca" autoFocus />
+          <button type="button" disabled={carregando} onClick={() => void buscar()}>{carregando ? 'Buscando…' : 'Buscar'}</button>
+        </div>
+        {erro && <div className="erro" role="alert">{erro}</div>}
+        {res?.aviso && <div className="aviso">{res.aviso}</div>}
+        {res && !res.aviso && res.candidatos.length === 0 && <div className="aviso">Nada encontrado para “{res.termo}”. Tente só o nome do modelo, ou digite o preço original no formulário.</div>}
+        {res && <small><a href={res.link_busca} target="_blank" rel="noreferrer">Abrir a busca no site ↗</a></small>}
+        {res && res.candidatos.length > 0 && (
+          <ul className="site-lista">
+            {res.candidatos.map((x, i) => {
+              const confere = codigo && x.skus.find((s) => s.ean === codigo)
+              return (
+                <li key={x.url}><button type="button" className={`site-item${sel === i ? ' sel' : ''}`} onClick={() => escolher(i)}>
+                  {x.fotos[0] ? <img src={x.fotos[0]} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <span className="sem" />}
+                  <span>
+                    <strong>{x.nome}</strong>{x.disponivel === false && <span className="mudo"> · indisponível no site</span>}
+                    <div>{x.preco != null ? brl(x.preco) : 'sem preço'}{x.preco_de != null && <span className="mudo"> · de {brl(x.preco_de)}</span>}</div>
+                    <div className="mudo">{[x.referencia && `ref. ${x.referencia}`, x.cores.join('/'), x.tamanhos.join(' ')].filter(Boolean).join(' · ')}</div>
+                    {confere && <div className="confere">Código de barras confere: {[confere.cor, confere.tamanho].filter(Boolean).join(' · ')}</div>}
+                  </span>
+                </button></li>)
+            })}
+          </ul>)}
+        {c && (
+          <div className="cx" style={{ marginTop: '.4rem' }}>
+            <strong>{c.nome}</strong>
+            <div className="mudo">Preço original que vai para o formulário: {brl(c.preco_de ?? c.preco)} (fonte: site). <a href={c.url} target="_blank" rel="noreferrer">Ver a página ↗</a></div>
+            {c.skus.length > 0 && (
+              <Campo rotulo="Tamanho e cor desta peça (opcional)">
+                <select value={skuSel} onChange={(e) => setSkuSel(e.target.value)}>
+                  <option value="">— não preencher —</option>
+                  {c.skus.map((s) => <option key={s.nome} value={s.nome}>{s.nome}{s.ean ? ` · EAN ${s.ean}` : ''}{s.ean && s.ean === codigo ? ' (confere)' : ''}</option>)}
+                </select>
+              </Campo>)}
+            {c.fotos.length > 0 && (
+              <>
+                <div className="mudo">Foto do site para a peça (toque para escolher ou tirar):</div>
+                <div className="site-fotos">{c.fotos.map((u) => (
+                  <button key={u} type="button" className={foto === u ? 'sel' : ''} onClick={() => setFoto(foto === u ? null : u)}><img src={u} alt="" loading="lazy" referrerPolicy="no-referrer" /></button>))}</div>
+              </>)}
+            <div className="acoes">
+              <button type="button" className="sec" onClick={onFechar}>Fechar</button>
+              <button type="button" onClick={() => onEscolher(c, foto, sku)}>Usar estes dados</button>
+            </div>
+          </div>)}
+      </div>
+    </Modal>
   )
 }
 
@@ -644,7 +792,7 @@ function ModalEstorno({ ctx, c, onFechar, onFeito }: { ctx: Contexto; c: Captura
   return (
     <Modal titulo={`Estornar captura #${c.seq}`} onFechar={onFechar}>
       <div className="form">
-        <p className="sub">As {c.unidades.length} unidade(s) desta captura saem do estoque e a captura volta a ficar editável. Não é possível estornar se alguma unidade já foi reservada ou vendida.</p>
+        <p className="sub">As {c.unidades.length} unidade(s) desta captura são baixadas do estoque e a captura fica como descartada (para refazer, capture a peça de novo). Não é possível estornar se alguma unidade já foi reservada ou vendida.</p>
         <Campo rotulo="Motivo"><input value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ex.: tamanho errado na etiqueta" autoFocus /></Campo>
         {erro && <div className="erro" role="alert">{erro}</div>}
         <div className="acoes"><button type="button" className="sec" onClick={onFechar}>Voltar</button>

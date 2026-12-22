@@ -44,7 +44,7 @@ function bipe(hz: number, ms: number) {
 export function bipeOk() { bipe(1320, 90); navigator.vibrate?.(40) }
 export function bipeErro() { bipe(220, 260); navigator.vibrate?.([80, 60, 80]) }
 
-export function LeitorCodigo({ onLer, onFechar, ocupado }: { onLer: (codigo: string) => void; onFechar: () => void; ocupado: boolean }) {
+export function LeitorCodigo({ onLer, onFechar, ocupado, formatos }: { onLer: (codigo: string) => void; onFechar: () => void; ocupado: boolean; formatos?: string[] }) {
   const video = useRef<HTMLVideoElement>(null)
   const ultimo = useRef<{ codigo: string; em: number }>({ codigo: '', em: 0 })
   const ocupadoRef = useRef(ocupado)
@@ -68,7 +68,7 @@ export function LeitorCodigo({ onLer, onFechar, ocupado }: { onLer: (codigo: str
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
         if (!vivo) { stream.getTracks().forEach((t) => t.stop()); return }
         if (video.current) { video.current.srcObject = stream; await video.current.play().catch(() => undefined) }
-        const { detector, nativo: nat } = await criarDetector()
+        const { detector, nativo: nat } = await criarDetector(formatos)
         if (!vivo) return
         setNativo(nat); setPronto(true)
         timer = window.setInterval(async () => {
@@ -99,7 +99,7 @@ export function LeitorCodigo({ onLer, onFechar, ocupado }: { onLer: (codigo: str
       stream?.getTracks().forEach((t) => t.stop())
       if (video.current) video.current.srcObject = null
     }
-  }, [onLer])
+  }, [onLer, formatos])
 
   return (
     <div className="leitor">
@@ -116,7 +116,7 @@ export function LeitorCodigo({ onLer, onFechar, ocupado }: { onLer: (codigo: str
             </div>
             <p className="mudo pequeno">
               {!pronto ? 'Abrindo a câmera…'
-                : `Aponte para o QR da etiqueta. A leitura é automática${nativo === false ? ' (leitor baixado para este navegador)' : ''}.`}
+                : `Aponte para ${formatos ? 'o código de barras' : 'o QR da etiqueta'}. A leitura é automática${nativo === false ? ' (leitor baixado para este navegador)' : ''}.`}
             </p>
           </>}
     </div>
@@ -124,7 +124,7 @@ export function LeitorCodigo({ onLer, onFechar, ocupado }: { onLer: (codigo: str
 }
 
 // Formatos das etiquetas de fabricante (EAN/UPC no varejo de moda) além do QR e do Code 128 das nossas.
-const FORMATOS_FABRICANTE = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'code_93', 'itf', 'codabar', 'qr_code', 'data_matrix']
+export const FORMATOS_FABRICANTE = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'code_93', 'itf', 'codabar', 'qr_code', 'data_matrix']
 
 /** Lê o código de barras de uma foto (tirada pelo input de arquivo com a câmera traseira; funciona em http, sem getUserMedia). */
 export async function lerCodigoDaFoto(arquivo: Blob): Promise<{ codigo: string; formato: string | null } | null> {

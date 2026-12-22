@@ -58,3 +58,6 @@ verify_jwt = true
 # Fase 2 (0101a): cria no Bling o pedido do envio aprovado na tela; chamada pelo painel com o JWT (admin/gestor).
 [functions.bling-pedidos-worker]
 verify_jwt = true
+
+[functions.recebimento-site]
+verify_jwt = true
