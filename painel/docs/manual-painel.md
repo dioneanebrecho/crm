@@ -1,6 +1,6 @@
 # Manual do painel Ane Brechó
 
-Documentação v0.16.0 · atualizada em 22/12/2026. Gerado de src/ajuda/conteudo.ts; não edite este arquivo à mão.
+Documentação v0.17.0 · atualizada em 22/12/2026. Gerado de src/ajuda/conteudo.ts; não edite este arquivo à mão.
 
 ## Início
 
@@ -104,6 +104,7 @@ Documentação v0.16.0 · atualizada em 22/12/2026. Gerado de src/ajuda/conteudo
 
 - Na aba Etiquetas (QR) da peça você imprime direto do navegador, no tamanho do rolo da loja. Confira as medidas do rolo antes da primeira impressão; elas ficam guardadas naquele computador.
 - Ler o QR com a câmera do celular abre a ficha da peça com marca, grade, preço, características e fotos. É preciso estar com o login do painel.
+- Clique em Ler etiqueta, ao lado da busca, para achar a peça pela câmera. O leitor USB também funciona no campo de busca.
 - Use a foto de capa para a peça ser reconhecida na live e na vitrine.
 - O custo vem da nota de entrada; o preço sai da margem mínima configurada — confira antes de publicar.
 - Categoria, marca e condição ajudam os filtros, os relatórios e as campanhas de itens semelhantes.
@@ -115,6 +116,25 @@ Documentação v0.16.0 · atualizada em 22/12/2026. Gerado de src/ajuda/conteudo
 2. **Nova peça** — Clique aqui para cadastrar uma peça. Você informa nome, categoria, marca, condição, custo e preço, e monta a grade.
 3. **Localizar** — Busque por nome, código ou marca. Os filtros ajudam a achar o que precisa de foto, preço ou revisão.
 4. **Lista de peças** — Cada linha é uma peça. Clique em Editar para ajustar dados, fotos e grade, ou para gerar as etiquetas.
+
+### Consulta de estoque
+
+**O que é.** Lê o QR da etiqueta e mostra a peça na hora: preço, estoque por tamanho, características e fotos, e se a unidade está reservada, em pedido ou em envio. É só consulta: nada é alterado e o custo não aparece.
+
+**Caso de uso.** Uma cliente pergunta por uma peça que está na arara: você toca em Ler etiqueta no topo do painel, aponta o celular para o QR e responde o preço, os outros tamanhos e se ela já está reservada.
+
+**Dicas**
+
+- O botão Ler etiqueta fica no topo de todas as telas e já abre a câmera. Na primeira vez, o navegador pede permissão.
+- Leia a mesma etiqueta de novo para atualizar a situação.
+- Etiquetas antigas, com o código do tamanho, mostram a peça e o estoque, mas não a situação de uma unidade específica.
+- No computador, use o leitor USB: o cursor já fica no campo.
+
+**Tutorial guiado**
+
+1. **Consulta de estoque** — Aqui você descobre tudo sobre uma peça lendo a etiqueta dela.
+2. **Ler com a câmera** — Toque e aponte para o QR. A leitura é automática e a câmera fecha sozinha.
+3. **Digitar ou bipar** — Sem câmera, digite o código da etiqueta ou use o leitor USB.
 
 ### Estoque
 

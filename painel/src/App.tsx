@@ -6,6 +6,7 @@ import { api, apiPermissoes, type Me, type NivelTela, type Papel } from './api'
 import { useCarregar } from './ui'
 import TelaEntrada from './TelaEntrada'
 import Pecas from './pages/Pecas'
+import ConsultaEstoque from './pages/ConsultaEstoque'
 import Unidades from './pages/Unidades'
 import Locais from './pages/Locais'
 import Grades from './pages/Grades'
@@ -44,7 +45,7 @@ import FaixaConfig from './pages/FaixaConfig'
 import BuscaRapida, { ATALHO_BUSCA } from './busca'
 import BotaoAjuda from './ajuda/Ajuda'
 import { TourProvider } from './ajuda/Tour'
-import { IPecas, IEstoque, IClientes, IAgenda, ILocais, IIntegracoes, ILua, ITema, IMenu, ISair, IMarca, IBaixo, IEtiqueta, IProdutos, INota, IParceiros, IGrade, IAjustes, ILivro, IEscudo, IFaisca, IGov, IGestao, IBusca, IConversa, IResposta } from './icones'
+import { IPecas, IEstoque, IClientes, IAgenda, ILocais, IIntegracoes, ILua, ITema, IMenu, ISair, IMarca, IBaixo, IEtiqueta, IProdutos, INota, IParceiros, IGrade, IAjustes, ILivro, IEscudo, IFaisca, IGov, IGestao, IBusca, IConversa, IResposta, IQr } from './icones'
 import { lerTema, aplicarTema, type Tema } from './tema'
 import { lerDensidade, aplicarDensidade, type Densidade } from './densidade'
 import { AbaContexto, MINUTOS_PARA_ATUALIZAR, definirEmpresaEstado } from './abas'
@@ -76,6 +77,7 @@ const ITENS = [
   { id: 'fluxo', rotulo: 'Fluxo do processo', grupo: 'Início', icone: <IGrade /> },
   { id: 'entrada_compra', rotulo: 'Entrada de mercadoria', grupo: 'Compras e estoque', icone: <INota /> },
   { id: 'pecas', rotulo: 'Peças', grupo: 'Compras e estoque', icone: <IPecas /> },
+  { id: 'consulta_estoque', rotulo: 'Consulta de estoque', grupo: 'Compras e estoque', icone: <IQr /> },
   { id: 'estoque', rotulo: 'Estoque', grupo: 'Compras e estoque', icone: <IEstoque /> },
   { id: 'grupos_produto', rotulo: 'Grupos de produto', grupo: 'Compras e estoque', icone: <IGrade /> },
   { id: 'agenda', rotulo: 'Agenda', grupo: 'Preparar live', icone: <IAgenda /> },
@@ -245,6 +247,7 @@ function Painel() {
   const [aberto, setAberto] = useState<string>(() => grupoDe(aba))
   const alternarGrupo = (g: string) => setAberto((a) => (a === g ? '' : g))
   const [buscando, setBuscando] = useState(false)
+  const [lerAgora, setLerAgora] = useState(0)   // botão "Ler etiqueta" do topo: abre a consulta já com a câmera ligada
   useEffect(() => { location.hash = aba; setAberto(grupoDe(aba)) }, [aba])
   // atalho da busca rápida: Ctrl/⌘ K em qualquer lugar; "/" quando não está digitando
   useEffect(() => {
@@ -345,6 +348,7 @@ function Painel() {
       case 'cadastros_financeiro': return <CadastrosFinanceiro ctx={ctx} />
       case 'naturezas': return <Natureza ctx={ctx} />
       case 'centros_resultado': return <CentroResultado ctx={ctx} />
+      case 'consulta_estoque': return <ConsultaEstoque key={lerAgora} ctx={ctx} camera={lerAgora > 0} />
       case 'estoque': return <Unidades ctx={ctx} />
       case 'etiquetas': return <Etiquetas ctx={ctx} />
       case 'saneamento': return <ProdutosBling ctx={ctx} />
@@ -407,8 +411,9 @@ function Painel() {
             : <div className="empresa-chip" data-ajuda="empresa"><small>EMPRESA</small><strong>{atual.nome}</strong></div>}
           <Faixa empresa={atual.id} />
           <div className="topbar-acoes">
+            {visiveis.some((i) => i.id === 'consulta_estoque') && <button className="icone-btn" onClick={() => { setLerAgora((n) => n + 1); ativar('consulta_estoque') }} title="Ler etiqueta: abre a câmera e mostra a peça" aria-label="Ler etiqueta"><IQr /></button>}
             <button className="sec icone-btn" onClick={() => setBuscando(true)} title={`Buscar tela ou funcionalidade (${ATALHO_BUSCA})`} aria-label="Buscar tela ou funcionalidade"><IBusca /></button>
-            <button className="sec icone-btn" onClick={alternarDensidade} title={densidade === 'compacta' ? 'Modo compacto (mais linhas) — clique para o modo confortável' : 'Modo confortável — clique para o modo compacto'} aria-label="Alternar densidade" aria-pressed={densidade === 'compacta'}>{densidade === 'compacta' ? '▤' : '☰'}</button>
+            <button className="sec icone-btn so-largo" onClick={alternarDensidade} title={densidade === 'compacta' ? 'Modo compacto (mais linhas) — clique para o modo confortável' : 'Modo confortável — clique para o modo compacto'} aria-label="Alternar densidade" aria-pressed={densidade === 'compacta'}>{densidade === 'compacta' ? '▤' : '☰'}</button>
             <button className="sec icone-btn" data-ajuda="tema" onClick={alternarTema} title={tema === 'escuro' ? 'Tema Escuro — clique para o tema Ane (claro)' : tema === 'ane' ? 'Tema Ane (claro) — clique para o tema ZAgent' : 'Tema ZAgent — clique para o tema Escuro'} aria-label="Alternar tema">{tema === 'escuro' ? <ILua /> : tema === 'ane' ? <ITema /> : <IFaisca />}</button>
             <BotaoAjuda empresa={atual.id} tela={abaAtual} />
             <div className="perfil" data-ajuda="perfil" title={atual.papeis.join(', ')}>

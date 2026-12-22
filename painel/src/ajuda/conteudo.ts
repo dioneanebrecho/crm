@@ -19,7 +19,7 @@ export interface Verbete {
   passos: PassoTour[]  // tutorial guiado da tela
 }
 
-export const VERSAO_DOC = '0.16.0'
+export const VERSAO_DOC = '0.17.0'
 export const ATUALIZADO_EM = '2026-12-22'
 
 // escopo da tela aberta (só o painel visível responde aos seletores)
@@ -35,6 +35,7 @@ export const AJUDA: Record<string, Verbete> = {
     dicas: [
       'Na aba Etiquetas (QR) da peça você imprime direto do navegador, no tamanho do rolo da loja. Confira as medidas do rolo antes da primeira impressão; elas ficam guardadas naquele computador.',
       'Ler o QR com a câmera do celular abre a ficha da peça com marca, grade, preço, características e fotos. É preciso estar com o login do painel.',
+      'Clique em Ler etiqueta, ao lado da busca, para achar a peça pela câmera. O leitor USB também funciona no campo de busca.',
       'Use a foto de capa para a peça ser reconhecida na live e na vitrine.',
       'O custo vem da nota de entrada; o preço sai da margem mínima configurada — confira antes de publicar.',
       'Categoria, marca e condição ajudam os filtros, os relatórios e as campanhas de itens semelhantes.',
@@ -65,6 +66,24 @@ export const AJUDA: Record<string, Verbete> = {
       { alvo: `${T} .resumo-faixa`, titulo: 'Resumo', texto: 'Quantos pedidos faltam pagar, quais reservas estão para vencer e o que já pode ser separado.' },
       { alvo: `${T} .filtros`, titulo: 'Localizar', texto: 'Busque por cliente, número do pedido ou código da peça, e filtre por situação financeira e período.' },
       { titulo: 'Detalhe do pedido', texto: 'Clique em uma linha para adicionar peças, gerar cobrança, marcar como pago, cancelar ou ver o histórico.' },
+    ],
+  },
+  consulta_estoque: {
+    titulo: 'Consulta de estoque',
+    explicacao:
+      'Lê o QR da etiqueta e mostra a peça na hora: preço, estoque por tamanho, características e fotos, e se a unidade está reservada, em pedido ou em envio. É só consulta: nada é alterado e o custo não aparece.',
+    casoDeUso:
+      'Uma cliente pergunta por uma peça que está na arara: você toca em Ler etiqueta no topo do painel, aponta o celular para o QR e responde o preço, os outros tamanhos e se ela já está reservada.',
+    dicas: [
+      'O botão Ler etiqueta fica no topo de todas as telas e já abre a câmera. Na primeira vez, o navegador pede permissão.',
+      'Leia a mesma etiqueta de novo para atualizar a situação.',
+      'Etiquetas antigas, com o código do tamanho, mostram a peça e o estoque, mas não a situação de uma unidade específica.',
+      'No computador, use o leitor USB: o cursor já fica no campo.',
+    ],
+    passos: [
+      { titulo: 'Consulta de estoque', texto: 'Aqui você descobre tudo sobre uma peça lendo a etiqueta dela.' },
+      { alvo: `${T} .ler-etiqueta`, titulo: 'Ler com a câmera', texto: 'Toque e aponte para o QR. A leitura é automática e a câmera fecha sozinha.' },
+      { alvo: `${T} .consulta-campo`, titulo: 'Digitar ou bipar', texto: 'Sem câmera, digite o código da etiqueta ou use o leitor USB.' },
     ],
   },
   estoque: {

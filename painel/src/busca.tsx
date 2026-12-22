@@ -15,6 +15,7 @@ const PALAVRAS: Record<string, string> = {
   pecas: 'produto cadastro grade tamanho cor preco custo foto sku nova peca margem',
   entrada_compra: 'nota fiscal nf-e nfe xml compra fornecedor recebimento mercadoria rateio frete custo lancamento contas a pagar fornecedor liberar financeiro',
   grupos_produto: 'categoria classificacao departamento marca regras hierarquia arvore',
+  consulta_estoque: 'ler etiqueta qr qrcode bipar camera celular consultar peca preco reserva reservada pedido expedicao envio disponivel',
   estoque: 'unidade fisica local qr numero curto baixa mover inventario saldo',
   etiquetas: 'imprimir etiqueta qr codigo barras modelo reimpressao preparar live',
   saneamento: 'produtos bling duplicidade integracao catalogo origem',

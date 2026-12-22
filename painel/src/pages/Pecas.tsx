@@ -8,6 +8,7 @@ import { fmtMargem, margemBruta } from '../rentabilidade'
 import { Abas, Busca, Campo, Formulario, LimparFiltros, Modal, Paginacao, Selo, useCarregar, Vazio, Titulo } from '../ui'
 import { useEstadoTela } from '../abas'
 import { consultarPeca } from '../apiConsulta'
+import LerEtiqueta from '../LerEtiqueta'
 import { etiquetaHtml, imprimirRolo, larguraDoRolo, LIMITES, MEDIDAS_PADRAO, normalizarMedidas, qrLegivel, RODAPE_PADRAO, type MedidasRolo } from '../etiquetaRolo'
 import { reduzirFoto } from '../fotos'
 import { GRUPOS_TAMANHO, tamLabel } from '../tamanhos'
@@ -52,6 +53,7 @@ export default function Pecas({ ctx }: { ctx: Contexto }) {
       </div>
       <div className="filtros">
         <Busca valor={busca} onMudar={(v) => { if (v !== busca) { setOffset(0); setBusca(v) } }} placeholder="Buscar por código, nome, marca ou categoria" />
+        <LerEtiqueta onLer={(c) => { setOffset(0); setBusca(c) }} />
         <LimparFiltros ativo={!!busca} onLimpar={() => { setOffset(0); setBusca('') }} />
       </div>
       {erro && <div className="erro">{erro}</div>}

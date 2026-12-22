@@ -5,6 +5,7 @@ import { useEstadoTela } from '../abas'
 import GradeDados, { type Coluna } from '../GradeDados'
 import { ModalHistorico, ModalImprimir } from './Etiquetas'
 import { fmtMargem, margemBruta } from '../rentabilidade'
+import LerEtiqueta from '../LerEtiqueta'
 import type { Contexto } from '../App'
 
 const LIMITE = 200
@@ -100,6 +101,7 @@ export default function Unidades({ ctx }: { ctx: Contexto }) {
         </div>)}
       <div className="filtros">
         <Busca valor={busca} onMudar={(v) => { if (v !== busca) filtrar(() => setBusca(v)) }} placeholder="Buscar por código da unidade, peça ou nome" />
+        <LerEtiqueta onLer={(c) => filtrar(() => setBusca(c))} />
         <select value={estado} onChange={(e) => filtrar(() => setEstado(e.target.value))} aria-label="Estado">
           <option value="">Todos os estados</option>
           {Object.entries(ESTADOS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}

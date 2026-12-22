@@ -874,3 +874,10 @@ table tr.sel > td { background: var(--card2); }
 .consulta-semfoto { margin: 0; padding: 1.4rem; text-align: center; color: var(--mudo); background: var(--card2); border-radius: 12px; }
 .consulta-preco { font-size: 1.7rem; font-weight: 700; margin: .2rem 0 1rem; } .consulta-desc { white-space: pre-line; }
 @media (min-width: 760px) { .consulta-corpo:has(.consulta-fotos) { grid-template-columns: 1fr 1fr; } }
+.consulta-tela { max-width: 900px; margin: 0 auto; display: grid; gap: .8rem; } .consulta-tela > .ler-etiqueta { min-height: 52px; font-size: 1.05rem; }
+.consulta-tela .topo { margin-bottom: 0; } .consulta-campo { display: flex; gap: .5rem; } .consulta-campo input { flex: 1; min-width: 0; margin: 0; }
+.consulta-situacao { display: grid; gap: .4rem; margin-bottom: 1rem; padding: .7rem .9rem; border: 1px solid var(--borda); border-left: 4px solid var(--marca); border-radius: 10px; background: var(--card); } .consulta-situacao p { margin: 0; }
+.consulta-grade { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: .3rem; } .consulta-grade li { display: flex; justify-content: space-between; gap: 1rem; padding: .45rem .7rem; border-radius: 8px; background: var(--card2); }
+.consulta-grade li.lida { outline: 2px solid var(--marca); } .filtros .leitor { flex: 1 0 100%; }
+@media (max-width: 480px) { .topbar { padding: 0 10px; gap: 8px; } .topbar-acoes { gap: 5px; } .topbar-acoes .so-largo { display: none; } }
+@media (max-width: 759px) { .consulta-foto { max-height: 32vh; } }
