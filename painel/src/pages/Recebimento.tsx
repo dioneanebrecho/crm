@@ -95,6 +95,16 @@ const CSS = `
 .modal .site-fotos button.sel { border-color: var(--marca); }
 .modal .site-fotos img { width: 64px; height: 84px; object-fit: cover; border-radius: 6px; display: block; }
 .modal .confere { color: var(--ok); font-weight: 700; font-size: .85rem; }
+.modal .site-item .preco { font-size: 1.05rem; font-weight: 700; }
+.modal .site-det { display: grid; gap: .5rem; padding: .5rem .2rem .8rem; }
+.modal .site-det .usar { min-height: 52px; font-size: 1.05rem; font-weight: 700; }
+.modal .site-det .abrir { font-size: .85rem; justify-self: start; }
+@media (max-width: 768px) { .modal .site-item { grid-template-columns: 96px 1fr; min-height: 120px; } .modal .site-item img, .modal .site-item .sem { width: 96px; height: 128px; }
+  .modal .site-fotos img { width: 84px; height: 112px; } .modal .site button, .modal .site select, .modal .site input { min-height: 48px; } }
+.rf .grade-site { display: flex; gap: .35rem; flex-wrap: wrap; margin-bottom: .35rem; }
+.rf .grade-site button { min-width: 3.4rem; min-height: 48px; font-weight: 700; display: grid; line-height: 1.1; }
+.rf .grade-site button small { font-weight: 400; font-size: .7rem; opacity: .8; }
+.rf .grade-site button.sel { border-color: var(--marca); background: var(--marca); color: var(--on-marca); }
 .rf .un code.ok { outline: 1px solid var(--ok); }
 .rf .card.inv { border-left: 4px solid var(--marca); }
 .rf .tag-inv { background: var(--marca); color: var(--on-marca); border-radius: 999px; padding: .05rem .5rem; font-size: .72rem; font-weight: 700; }
@@ -104,6 +114,8 @@ const CSS = `
 .rf .inv-cam { display: flex; gap: .4rem; flex-wrap: wrap; margin-top: .5rem; }
 .rf .inv-cam > *, .rf .inv-cam .ler-etiqueta { flex: 1 1 140px; }
 .rf .inv-cam label.botao-cam { justify-content: center; }
+.rf .inv-cam .leitor, .rf .cam .leitor { flex: 1 0 100%; }
+@media (max-width: 768px) { .rf .inv-cam > *, .rf .cam > *, .rf .inv-cam .ler-etiqueta, .rf .cam .ler-etiqueta { flex: 1 1 100%; } .rf .cam label.botao-cam { justify-content: center; } }
 .rf .itens { display: grid; gap: .5rem; margin-top: .6rem; }
 .rf .item { display: grid; grid-template-columns: 56px 1fr auto; gap: .6rem; align-items: center; text-align: left; width: 100%; padding: .7rem; border-radius: 12px; border: 1px solid var(--borda); background: var(--card2); color: var(--txt); min-height: 64px; }
 .rf .item.sel { border-color: var(--marca); background: var(--marca-suave); }
@@ -328,11 +340,13 @@ interface Form {
   grupo_id: string; tipo_grade_id: string | null; tamanho: string; cor: string; atributos: Record<string, string>; condicao: 'nova' | 'usada'; qtd: string
   preco_original: string; preco_original_fonte: FontePreco | ''; preco_original_url: string; custo: string; custo_provisorio: boolean; preco_venda: string
   exibir: boolean; origem: OrigemSugestao | null; peca_id: string | null; variacao_id: string | null
+  grade: SkuSite[]; ean_site: string   // grade publicada no site do fabricante (tamanho → EAN) e o EAN do site do tamanho escolhido
 }
 const vazio = (cfg: CfgFornecedor | null): Form => ({
   id: null, codigo: '', tipo_codigo: null, fotos: [], referencia: '', nome: '', marca: cfg?.marca_padrao ?? '', grupo_id: '', tipo_grade_id: null,
   tamanho: '', cor: '', atributos: {}, condicao: 'nova', qtd: '1', preco_original: '', preco_original_fonte: '', preco_original_url: '',
   custo: '', custo_provisorio: true, preco_venda: '', exibir: cfg?.exibir_preco_original ?? true, origem: null, peca_id: null, variacao_id: null,
+  grade: [], ean_site: '',
 })
 const daCaptura = (c: Captura): Form => ({
   id: c.id, codigo: c.codigo_barras ?? '', tipo_codigo: c.tipo_codigo, fotos: c.fotos ?? [], referencia: c.referencia_fabricante ?? '', nome: c.nome ?? '',
@@ -340,6 +354,7 @@ const daCaptura = (c: Captura): Form => ({
   condicao: c.condicao ?? 'nova', qtd: String(c.qtd ?? 1), preco_original: txt(c.preco_original), preco_original_fonte: c.preco_original_fonte ?? '',
   preco_original_url: c.preco_original_url ?? '', custo: txt(c.custo_unit), custo_provisorio: c.custo_provisorio, preco_venda: txt(c.preco_venda),
   exibir: c.exibir_preco_original, origem: c.origem_sugestao, peca_id: c.peca_id, variacao_id: c.variacao_id,
+  grade: [], ean_site: (c.leitura as { ean_site?: string } | null)?.ean_site ?? '',
 })
 const paraDados = (f: Form): DadosCaptura => ({
   codigo_barras: f.codigo.trim() || null, tipo_codigo: f.tipo_codigo ?? tipoPorCodigo(f.codigo.trim()), fotos: f.fotos,
@@ -348,7 +363,32 @@ const paraDados = (f: Form): DadosCaptura => ({
   qtd: Math.max(1, Math.min(200, Number(f.qtd) || 1)), preco_original: num(f.preco_original), preco_original_fonte: f.preco_original_fonte || (num(f.preco_original) ? 'manual' : null),
   preco_original_url: f.preco_original_url.trim() || null, custo_unit: num(f.custo), custo_provisorio: f.custo_provisorio, preco_venda: num(f.preco_venda),
   exibir_preco_original: f.exibir, origem_sugestao: f.origem, peca_id: f.peca_id, variacao_id: f.variacao_id,
+  ...(f.ean_site ? { leitura: { ean_site: f.ean_site } } : {}),
 })
+/** Tamanho tocado na grade do site: define tamanho e cor; o EAN do site vira o código da peça (sem código bipado) ou fica como código adicional. */
+function escolherDaGrade(f: Form, k: SkuSite): Form {
+  const cod = f.codigo.trim()
+  return {
+    ...f, tamanho: tamanhoDoSite(k.tamanho), cor: k.cor ?? f.cor,
+    ...(k.ean && !cod ? { codigo: k.ean, tipo_codigo: tipoPorCodigo(k.ean), ean_site: '' } : { ean_site: k.ean && k.ean !== cod ? k.ean : '' }),
+  }
+}
+const rotuloSku = (k: SkuSite, grade: SkuSite[]) => {
+  const cores = new Set(grade.map((x) => x.cor).filter(Boolean))
+  return { tam: k.tamanho ?? '', cor: cores.size > 1 ? k.cor : null }
+}
+function GradeSite({ grade, tamanho, cor, onEscolher }: { grade: SkuSite[]; tamanho: string; cor: string; onEscolher: (k: SkuSite) => void }) {
+  if (!grade.length) return null
+  return (
+    <div className="grade-site" role="group" aria-label="Grade do site">
+      {grade.map((k) => {
+        const r = rotuloSku(k, grade)
+        const sel = tamanhoDoSite(k.tamanho) === tamanho && (!r.cor || r.cor === cor)
+        return <button key={k.nome || `${k.tamanho}-${k.cor}`} type="button" className={sel ? 'sel' : 'sec'} title={k.ean ? `EAN ${k.ean}` : undefined} onClick={() => onEscolher(k)}>
+          {r.tam}{r.cor && <small>{r.cor}</small>}{k.disponivel === false && <small>esgotado</small>}</button>
+      })}
+    </div>)
+}
 const faltando = (f: Form, inv = false) => [!f.nome.trim() && 'nome', !f.grupo_id && !f.peca_id && !f.variacao_id && 'grupo', !f.tamanho.trim() && 'tamanho',
   !inv && num(f.custo) == null && 'custo', !num(f.preco_venda) && 'preço de venda'].filter(Boolean) as string[]
 
@@ -588,18 +628,22 @@ function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCanc
     } catch (e) { janela?.close(); bipeErro(); setErro(msg(e)) } finally { setSalvando(false); focarCodigo() }
   }
 
-  function usarDoSite(c: CandidatoSite, foto: string | null, sku: SkuSite | null) {
+  function usarDoSite({ candidato: c, fotos, aviso: avisoFotos, marca }: EscolhaSite) {
     const orig = c.preco_de ?? c.preco
     const nomeVazio = !f.nome.trim()
-    setF((x) => ({
-      ...x, nome: x.nome.trim() ? x.nome : c.nome, referencia: x.referencia.trim() ? x.referencia : (c.referencia ?? ''),
-      preco_original: orig != null ? txt(orig) : x.preco_original, preco_original_fonte: orig != null ? 'site' : x.preco_original_fonte,
-      preco_original_url: c.url, cor: x.cor.trim() ? x.cor : (sku?.cor ?? (c.cores.length === 1 ? c.cores[0] : '')),
-      tamanho: x.tamanho || (sku?.tamanho ? tamanhoDoSite(sku.tamanho) : ''),
-      fotos: foto && !x.fotos.some((p) => p.path === foto) ? [...x.fotos, { path: foto, tipo: 'site' }] : x.fotos,
-    }))
+    const grade = c.skus.filter((k) => k.tamanho)
+    const confere = f.codigo.trim() ? grade.find((k) => k.ean === f.codigo.trim()) : undefined
+    setF((x) => {
+      const y: Form = {
+        ...x, nome: x.nome.trim() ? x.nome : c.nome, referencia: x.referencia.trim() ? x.referencia : (c.referencia ?? ''), marca: x.marca || marca || '',
+        preco_original: orig != null ? txt(orig) : x.preco_original, preco_original_fonte: orig != null ? 'site' : x.preco_original_fonte,
+        preco_original_url: c.url, cor: x.cor.trim() ? x.cor : (c.cores.length === 1 ? c.cores[0] : ''), grade,
+        fotos: [...x.fotos, ...fotos.filter((p) => !x.fotos.some((q) => q.path === p.path))],
+      }
+      return confere ? escolherDaGrade(y, confere) : y
+    })
     setSiteAberto(false)
-    setAviso(`Dados do site: ${c.nome}${orig != null ? `, preço original ${brl(orig)}` : ''}${sku ? `, tamanho ${sku.tamanho}` : ''}. Confira antes de salvar.`)
+    setAviso(`Dados do site: ${c.nome}${orig != null ? `, preço original ${brl(orig)}` : ''}${confere ? `, tamanho ${confere.tamanho}` : grade.length ? '. Toque no tamanho da grade do site' : ''}. Confira antes de salvar.${avisoFotos ? ` ${avisoFotos}` : ''}`)
     if (nomeVazio) void classificar(c.nome)
   }
 
@@ -648,7 +692,9 @@ function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCanc
           <ComboBusca opcoes={opcoesGrupo} valor={f.grupo_id} placeholder="Digite para buscar o grupo…" ariaLabel="Grupo de produto" onEscolher={escolherGrupo} /></div>
         <div className="campo"><span>Marca</span><MarcaInput empresa={ctx.empresa} valor={f.marca} onMudar={(t) => set('marca', t)} ariaLabel="Marca" /></div>
         <Campo rotulo="Cor"><input value={f.cor} onChange={(e) => set('cor', e.target.value)} /></Campo>
-        <div className="campo s4"><span>Tamanho</span>
+        <div className="campo s4"><span>Tamanho{f.grade.length > 0 && ' (grade do site)'}</span>
+          <GradeSite grade={f.grade} tamanho={f.tamanho} cor={f.cor} onEscolher={(k) => setF((x) => escolherDaGrade(x, k))} />
+          {f.ean_site && <small className="mudo">EAN do site {f.ean_site} fica como código adicional deste tamanho.</small>}
           <div className="tams">
             {TAMANHOS.map(([rot, v]) => <button key={v} type="button" className={f.tamanho === v ? 'sel' : 'sec'} onClick={() => set('tamanho', v)}>{rot}</button>)}
             <input value={tamanhoLivre} onChange={(e) => set('tamanho', e.target.value.toUpperCase().replace(/\s+/g, ''))} placeholder="Outro" aria-label="Outro tamanho" maxLength={8} />
@@ -661,7 +707,7 @@ function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCanc
           <div className="linha"><input inputMode="decimal" value={f.preco_original} onChange={(e) => setF((x) => ({ ...x, preco_original: e.target.value, preco_original_fonte: x.preco_original_fonte || 'manual' }))} placeholder="0,00" />
             <select value={f.preco_original_fonte} onChange={(e) => set('preco_original_fonte', e.target.value as FontePreco | '')} aria-label="Fonte do preço original">
               <option value="">Fonte…</option>{Object.entries(FONTE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
-          {site && rec.fornecedor_parceiro_id && <button type="button" className="link" style={{ alignSelf: 'flex-start', padding: 0 }} onClick={() => setSiteAberto(true)}>🔎 Buscar no site do fabricante</button>}
+          {(site || !rec.fornecedor_parceiro_id) && <button type="button" className="link" style={{ alignSelf: 'flex-start', padding: 0, minHeight: 44 }} onClick={() => setSiteAberto(true)}>🔎 Buscar no site do fabricante</button>}
           {f.preco_original_url && <small><a href={f.preco_original_url} target="_blank" rel="noreferrer">Abrir a página usada ↗</a></small>}
         </div>
         <div className="campo"><span>Custo unitário</span>
@@ -686,8 +732,8 @@ function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCanc
         <button type="button" className="sec" disabled={salvando} onClick={() => void salvar(false)}>Salvar pendente</button>
         <button type="button" className="sec" disabled={salvando} onClick={limpar}>{editando ? 'Cancelar edição' : 'Limpar'}</button>
       </div>
-      {siteAberto && rec.fornecedor_parceiro_id && (
-        <ModalSite ctx={ctx} parceiro={rec.fornecedor_parceiro_id} termoInicial={termo} codigo={f.codigo.trim()}
+      {siteAberto && (
+        <ModalSite ctx={ctx} recebimento={rec.id} parceiro={rec.fornecedor_parceiro_id} termoInicial={termo} codigo={f.codigo.trim()}
           onEscolher={usarDoSite} onFechar={() => { setSiteAberto(false); focarCodigo() }} />)}
     </div>
   )
@@ -697,9 +743,9 @@ function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCanc
 
 interface NovaPeca {
   nome: string; marca: string; grupo_id: string; tipo_grade_id: string | null; cor: string; condicao: 'nova' | 'usada'
-  preco_original: string; preco_original_fonte: FontePreco | ''; preco_original_url: string; referencia: string; foto: string | null
+  preco_original: string; preco_original_fonte: FontePreco | ''; preco_original_url: string; referencia: string; fotos: Foto[]; grade: SkuSite[]; ean_site: string
 }
-const novaVazia = (nome = '', marca = ''): NovaPeca => ({ nome, marca, grupo_id: '', tipo_grade_id: null, cor: '', condicao: 'usada', preco_original: '', preco_original_fonte: '', preco_original_url: '', referencia: '', foto: null })
+const novaVazia = (nome = '', marca = ''): NovaPeca => ({ nome, marca, grupo_id: '', tipo_grade_id: null, cor: '', condicao: 'usada', preco_original: '', preco_original_fonte: '', preco_original_url: '', referencia: '', fotos: [], grade: [], ean_site: '' })
 const pareceCodigo = (t: string) => /\d/.test(t) && !/\s/.test(t.trim())
 const ehEan = (t: string) => /^\d{8,14}$/.test(t)
 const mesmoTam = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').toUpperCase() === (b ?? '').toUpperCase()
@@ -722,15 +768,12 @@ function FormInventario({ ctx, rec, imprimirAqui, onSalvo }: { ctx: Contexto; re
   const [lendoFoto, setLendoFoto] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
   const [resultado, setResultado] = useState<string | null>(null)
-  const [escolherForn, setEscolherForn] = useState(false)
-  const [forn, setForn] = useState<FornecedorRec | null>(null)
   const [siteAberto, setSiteAberto] = useState(false)
   const codigoRef = useRef<HTMLInputElement>(null)
   const qtdRef = useRef<HTMLInputElement>(null)
   const raiz = useRef<HTMLDivElement>(null)
   const focarCodigo = useCallback(() => { setTimeout(() => { codigoRef.current?.focus(); codigoRef.current?.select() }, 0) }, [])
   const focarQtd = () => setTimeout(() => { qtdRef.current?.focus(); qtdRef.current?.select() }, 0)
-  const parceiroSite = rec.fornecedor_parceiro_id ?? forn?.id ?? null
 
   useEffect(() => { focarCodigo() }, [focarCodigo])
   // coletor (teclado): fora de um campo, o que for digitado vai para o campo de código
@@ -798,25 +841,32 @@ function FormInventario({ ctx, rec, imprimirAqui, onSalvo }: { ctx: Contexto; re
   function cadastrarNova(base?: Partial<NovaPeca>) {
     const nome = base?.nome ?? (res && !pareceCodigo(res.termo) ? res.termo : '')
     setItem(null); setOutroTam(false); setQtd('1'); setPreco(''); setTamanho('')
-    const n = { ...novaVazia(nome, forn?.marca_padrao ?? rec.fornecedor_cfg?.marca_padrao ?? ''), ...base }
+    const n = { ...novaVazia(nome, rec.fornecedor_cfg?.marca_padrao ?? ''), ...base }
     setNova(n)
     if (n.nome && !n.grupo_id) void classificarNova(n.nome)
   }
 
-  function abrirSite() {
-    setErro(null)
-    if (parceiroSite) setSiteAberto(true); else setEscolherForn(true)
-  }
+  function abrirSite() { setErro(null); setSiteAberto(true) }
 
-  function usarDoSite(c: CandidatoSite, foto: string | null, sku: SkuSite | null) {
+  function usarDoSite({ candidato: c, fotos, aviso, marca }: EscolhaSite) {
     setSiteAberto(false)
     const orig = c.preco_de ?? c.preco
+    const grade = c.skus.filter((k) => k.tamanho)
+    const confere = ean ? grade.find((k) => k.ean === ean) : undefined
     cadastrarNova({
-      nome: c.nome, referencia: c.referencia ?? '', cor: sku?.cor ?? (c.cores.length === 1 ? c.cores[0] : ''), foto,
+      nome: c.nome, referencia: c.referencia ?? '', cor: confere?.cor ?? (c.cores.length === 1 ? c.cores[0] : ''), fotos, grade, ...(marca ? { marca } : {}),
       preco_original: orig != null ? txt(orig) : '', preco_original_fonte: orig != null ? 'site' : '', preco_original_url: c.url,
     })
-    if (sku?.tamanho) setTamanho(tamanhoDoSite(sku.tamanho))
+    if (confere) escolherSku(confere)
     setResultado(null)
+    if (aviso) setErro(aviso)
+  }
+
+  /** Tamanho tocado na grade do site: o EAN do site liga à peça (ou fica como código adicional se já houver código lido). */
+  function escolherSku(k: SkuSite) {
+    setTamanho(tamanhoDoSite(k.tamanho))
+    setNova((x) => (x ? { ...x, cor: k.cor ?? x.cor, ean_site: k.ean && ean && k.ean !== ean ? k.ean : '' } : x))
+    if (k.ean && !ean) setEan(k.ean)
   }
 
   async function salvar() {
@@ -842,7 +892,8 @@ function FormInventario({ ctx, rec, imprimirAqui, onSalvo }: { ctx: Contexto; re
       preco_original: num(nova!.preco_original), preco_original_fonte: num(nova!.preco_original) ? (nova!.preco_original_fonte || 'manual') : null,
       preco_original_url: nova!.preco_original_url || null, exibir_preco_original: !!num(nova!.preco_original),
       referencia_fabricante: nova!.referencia.trim() || null, origem_sugestao: 'nenhuma',
-      codigo_barras: ean, tipo_codigo: ean ? tipoPorCodigo(ean) : null, fotos: nova!.foto ? [{ path: nova!.foto, tipo: 'site' }] : [],
+      codigo_barras: ean, tipo_codigo: ean ? tipoPorCodigo(ean) : null, fotos: nova!.fotos,
+      ...(nova!.ean_site ? { leitura: { ean_site: nova!.ean_site } } : {}),
     }
     const janela = imprimirAqui ? abrirJanelaRolo() : null
     if (janela) janela.document.write('<p style="font-family:sans-serif">Gerando as etiquetas…</p>')
@@ -934,14 +985,16 @@ function FormInventario({ ctx, rec, imprimirAqui, onSalvo }: { ctx: Contexto; re
           <Campo rotulo="Condição"><select value={nova.condicao} onChange={(e) => setN('condicao', e.target.value as NovaPeca['condicao'])}><option value="usada">Usada</option><option value="nova">Nova</option></select></Campo>
           <div className="campo"><span>Preço original (opcional)</span><input inputMode="decimal" value={nova.preco_original} onChange={(e) => setNova((x) => (x ? { ...x, preco_original: e.target.value, preco_original_fonte: x.preco_original_fonte || 'manual' } : x))} placeholder="0,00" />
             {nova.preco_original_url && <small><a href={nova.preco_original_url} target="_blank" rel="noreferrer">Página do site ↗</a></small>}</div>
-          {nova.foto && <div className="campo"><span>Foto do site</span><div className="fotos"><span className="ft"><img src={nova.foto} alt="" referrerPolicy="no-referrer" /><button type="button" className="sec" aria-label="Tirar a foto" onClick={() => setN('foto', null)}>×</button></span></div></div>}
+          {nova.fotos.length > 0 && <div className="campo s2"><span>Fotos do site</span><FotosMini fotos={nova.fotos} onTirar={(p) => setN('fotos', nova.fotos.filter((x) => x.path !== p))} /></div>}
           <div className="campo s2"><button type="button" className="link" style={{ padding: 0, alignSelf: 'flex-start' }} onClick={abrirSite}>🔎 Buscar no site do fornecedor</button></div>
         </div>)}
 
       {escolhido && (
         <>
           {(nova || outroTam) ? (
-            <div className="campo" style={{ marginTop: '.6rem' }}><span>Tamanho</span>
+            <div className="campo" style={{ marginTop: '.6rem' }}><span>Tamanho{nova && nova.grade.length > 0 && ' (grade do site)'}</span>
+              {nova && <GradeSite grade={nova.grade} tamanho={tamanho} cor={nova.cor} onEscolher={escolherSku} />}
+              {nova?.ean_site && <small className="mudo">EAN do site {nova.ean_site} fica como código adicional deste tamanho.</small>}
               <div className="tams">
                 {TAMANHOS.map(([rot, v]) => <button key={v} type="button" className={mesmoTam(tamanho, v) ? 'sel' : 'sec'} onClick={() => setTamanho(v)}>{rot}</button>)}
                 <input value={tamLivre} onChange={(e) => setTamanho(e.target.value.toUpperCase().replace(/\s+/g, ''))} placeholder="Outro" aria-label="Outro tamanho" maxLength={8} />
@@ -976,16 +1029,26 @@ function FormInventario({ ctx, rec, imprimirAqui, onSalvo }: { ctx: Contexto; re
           </div>
         </>)}
 
-      {escolherForn && (
-        <Modal titulo="De qual fornecedor é a peça?" onFechar={() => setEscolherForn(false)}>
-          <p className="sub">A busca usa o site configurado no fornecedor.</p>
-          <SeletorFornecedor ctx={ctx} valor={null} autoFocus onEscolher={(f) => { if (f) { setForn(f); setEscolherForn(false); setSiteAberto(true) } }} />
-        </Modal>)}
-      {siteAberto && parceiroSite && (
-        <ModalSite ctx={ctx} parceiro={parceiroSite} termoInicial={termoSite} codigo={ean ?? ''}
+      {siteAberto && (
+        <ModalSite ctx={ctx} recebimento={rec.id} parceiro={rec.fornecedor_parceiro_id} termoInicial={termoSite} codigo={ean ?? ''}
           onEscolher={usarDoSite} onFechar={() => { setSiteAberto(false); focarCodigo() }} />)}
     </div>
   )
+}
+
+/** Miniaturas de fotos da captura (caminho no armazenamento privado ou link do site), com botão para tirar. */
+function FotosMini({ fotos, onTirar }: { fotos: Foto[]; onTirar: (path: string) => void }) {
+  const [urls, setUrls] = useState<Record<string, string>>({})
+  useEffect(() => {
+    const paths = fotos.map((x) => x.path).filter((p) => !ehUrl(p) && !urls[p])
+    if (paths.length) void urlsAssinadas(paths).then((u) => setUrls((a) => ({ ...a, ...u })))
+  }, [fotos, urls])
+  return (
+    <div className="fotos">{fotos.map((p) => {
+      const src = ehUrl(p.path) ? p.path : urls[p.path]
+      return <span key={p.path} className="ft">{src ? <img src={src} alt="" referrerPolicy="no-referrer" /> : <span className="thumb" />}
+        <button type="button" className="sec" aria-label="Tirar a foto" onClick={() => onTirar(p.path)}>×</button></span>
+    })}</div>)
 }
 
 function Divergencias({ ctx, rec, versao }: { ctx: Contexto; rec: Rec; versao: number }) {
@@ -1082,86 +1145,131 @@ function ListaCapturas({ ctx, rec, pode, impressas, onImpresso, onEditar, onMudo
 
 /* ───────────── Busca no site do fabricante ───────────── */
 
-function ModalSite({ ctx, parceiro, termoInicial, codigo, onEscolher, onFechar }: {
-  ctx: Contexto; parceiro: string; termoInicial: string; codigo: string; onEscolher: (c: CandidatoSite, foto: string | null, sku: SkuSite | null) => void; onFechar: () => void
+/** Escolha feita no site: as fotos já vêm gravadas no armazenamento do CRM (ou, se não deu, como link). */
+interface EscolhaSite { candidato: CandidatoSite; fotos: Foto[]; aviso: string | null; marca: string | null }
+
+function ModalSite({ ctx, recebimento, parceiro, termoInicial, codigo, onEscolher, onFechar }: {
+  ctx: Contexto; recebimento: string; parceiro: string | null; termoInicial: string; codigo: string; onEscolher: (e: EscolhaSite) => void; onFechar: () => void
 }) {
+  // sem fornecedor na sessão (inventário): escolhe entre os fornecedores configurados; com um só, já vem escolhido
+  const forns = useCarregar(() => (parceiro ? Promise.resolve([] as FornecedorRec[]) : apiRecebimento.fornecedores(ctx.empresa, '')), [ctx.empresa, parceiro])
+  const configurados = (forns.dados ?? []).filter((f) => f.tem_cfg)
+  const [forn, setForn] = useState<string | null>(parceiro)
+  useEffect(() => { if (!parceiro && !forn && configurados.length === 1) setForn(configurados[0].id) }, [parceiro, forn, configurados])
   const [termo, setTermo] = useState(termoInicial.trim())
   const [res, setRes] = useState<BuscaSite | null>(null)
+  const [semCodigo, setSemCodigo] = useState<string | null>(null)
   const [carregando, setCarregando] = useState(false)
+  const [gravando, setGravando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
   const [sel, setSel] = useState<number | null>(null)
-  const [foto, setFoto] = useState<string | null>(null)
-  const [skuSel, setSkuSel] = useState<string>('')
-  async function buscar(t = termo) {
-    if (t.trim().length < 2) { setErro('Digite o nome do modelo (ex.: Tarsila) ou a referência.'); return }
+  const [fotos, setFotos] = useState<string[]>([])
+  const nomeRef = useRef<HTMLInputElement>(null)
+  const iniciou = useRef(false)
+
+  async function buscar(t: string, p = forn) {
+    if (!p) { setErro('Escolha o fornecedor.'); return null }
+    if (t.trim().length < 2) { setErro('Digite o nome do modelo (ex.: Irene, Tarsila).'); nomeRef.current?.focus(); return null }
     setErro(null); setCarregando(true); setSel(null)
     try {
-      const r = await apiRecebimento.buscarSite(ctx.empresa, parceiro, t.trim())
+      const r = await apiRecebimento.buscarSite(ctx.empresa, p, t.trim())
       setRes(r)
-      // o código bipado bate com o EAN de um tamanho publicado pela loja: já deixa esse produto e esse tamanho escolhidos
-      const i = codigo ? r.candidatos.findIndex((c) => c.skus.some((s) => s.ean === codigo)) : -1
-      if (i >= 0) escolher(i, r)
-      else if (r.candidatos.length === 1) escolher(0, r)
-    } catch (e) { setErro(msg(e)) } finally { setCarregando(false) }
+      const i = codigo ? r.candidatos.findIndex((c) => c.skus.some((x) => x.ean === codigo)) : -1
+      if (i >= 0) escolher(i, r); else if (r.candidatos.length === 1) escolher(0, r)
+      return r
+    } catch (e) { setErro(msg(e)); return null } finally { setCarregando(false) }
   }
+  // primeiro tenta o código de barras bipado; se o site não conhece (código interno da etiqueta), vai pelo nome do modelo
+  async function inicio(p: string) {
+    setSemCodigo(null)
+    if (/^\d{8,14}$/.test(codigo)) {
+      const r = await buscar(codigo, p)
+      if (r && r.candidatos.length > 0) return
+      if (r && !r.aviso) setSemCodigo(codigo)
+      if (!r || r.aviso) return
+    }
+    if (termoInicial.trim().length >= 2) await buscar(termoInicial, p)
+    else setTimeout(() => nomeRef.current?.focus(), 50)
+  }
+  useEffect(() => { if (forn && !iniciou.current) { iniciou.current = true; void inicio(forn) } }, [forn]) // eslint-disable-line react-hooks/exhaustive-deps
+
   function escolher(i: number, r = res) {
     const c = r?.candidatos[i]; if (!c) return
-    setSel(i); setFoto(c.fotos[0] ?? null)
-    setSkuSel(c.skus.find((s) => codigo && s.ean === codigo)?.nome ?? '')
+    setSel(i); setFotos(c.fotos.slice(0, 4))
   }
-  useEffect(() => { if (termoInicial.trim().length >= 2) void buscar(termoInicial) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  async function usar() {
+    const c = sel != null ? res?.candidatos[sel] : null
+    if (!c || !forn) return
+    setGravando(true); setErro(null)
+    let lista: Foto[] = []; let aviso: string | null = null
+    if (fotos.length) {
+      try {
+        const r = await apiRecebimento.fotosDoSite(ctx.empresa, forn, recebimento, fotos)
+        lista = r.fotos.map((f) => ({ path: f.path ?? f.url, tipo: 'site' as const }))
+        if (r.fotos.some((f) => !f.path)) aviso = 'Algumas fotos não puderam ser copiadas e ficaram só como link do site.'
+      } catch {
+        lista = fotos.map((u) => ({ path: u, tipo: 'site' as const }))
+        aviso = 'As fotos ficaram como link do site (a cópia para o CRM ainda não está disponível).'
+      }
+    }
+    setGravando(false)
+    onEscolher({ candidato: c, fotos: lista, aviso, marca: configurados.find((f) => f.id === forn)?.marca_padrao ?? null })
+  }
   const c = sel != null ? res?.candidatos[sel] : null
-  const sku = c?.skus.find((s) => s.nome === skuSel) ?? null
   return (
     <Modal titulo="Buscar no site do fabricante" larga onFechar={onFechar}>
-      <div className="form">
-        <div className="linha">
-          <input value={termo} onChange={(e) => setTermo(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void buscar() } }}
-            placeholder="Nome do modelo, ex.: Tarsila" aria-label="Termo da busca" autoFocus />
-          <button type="button" disabled={carregando} onClick={() => void buscar()}>{carregando ? 'Buscando…' : 'Buscar'}</button>
-        </div>
+      <div className="form site">
+        {!parceiro && (
+          <Campo rotulo="Fornecedor">
+            {forns.carregando && !forns.dados ? <span className="mudo">Carregando…</span>
+              : configurados.length === 0 ? <span className="mudo">Nenhum fornecedor com site configurado. Configure em Recebimento › Configurar fornecedor.</span>
+              : <select value={forn ?? ''} onChange={(e) => { setForn(e.target.value || null); setRes(null); setSemCodigo(null); iniciou.current = false }}>
+                  <option value="">Escolha…</option>{configurados.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}</select>}
+          </Campo>)}
+        {semCodigo && <div className="aviso">O código {semCodigo} não está no site. Busque pelo nome do modelo.</div>}
+        <Campo rotulo="Nome do modelo">
+          <div className="linha">
+            <input ref={nomeRef} value={termo} onChange={(e) => setTermo(e.target.value)} enterKeyHint="search"
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void buscar(termo) } }} placeholder="Ex.: Irene, Tarsila" aria-label="Nome do modelo" />
+            <button type="button" disabled={carregando || !forn} onClick={() => void buscar(termo)}>{carregando ? 'Buscando…' : 'Buscar'}</button>
+          </div>
+        </Campo>
         {erro && <div className="erro" role="alert">{erro}</div>}
         {res?.aviso && <div className="aviso">{res.aviso}</div>}
-        {res && !res.aviso && res.candidatos.length === 0 && <div className="aviso">Nada encontrado para “{res.termo}”. Tente só o nome do modelo, ou digite o preço original no formulário.</div>}
-        {res && <small><a href={res.link_busca} target="_blank" rel="noreferrer">Abrir a busca no site ↗</a></small>}
+        {res && !res.aviso && res.candidatos.length === 0 && !semCodigo && <div className="aviso">Nada encontrado para “{res.termo}”. Tente só o nome do modelo, ou feche e digite os dados.</div>}
         {res && res.candidatos.length > 0 && (
           <ul className="site-lista">
             {res.candidatos.map((x, i) => {
-              const confere = codigo && x.skus.find((s) => s.ean === codigo)
+              const confere = codigo && x.skus.find((k) => k.ean === codigo)
               return (
-                <li key={x.url}><button type="button" className={`site-item${sel === i ? ' sel' : ''}`} onClick={() => escolher(i)}>
-                  {x.fotos[0] ? <img src={x.fotos[0]} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <span className="sem" />}
-                  <span>
-                    <strong>{x.nome}</strong>{x.disponivel === false && <span className="mudo"> · indisponível no site</span>}
-                    <div>{x.preco != null ? brl(x.preco) : 'sem preço'}{x.preco_de != null && <span className="mudo"> · de {brl(x.preco_de)}</span>}</div>
-                    <div className="mudo">{[x.referencia && `ref. ${x.referencia}`, x.cores.join('/'), x.tamanhos.join(' ')].filter(Boolean).join(' · ')}</div>
-                    {confere && <div className="confere">Código de barras confere: {[confere.cor, confere.tamanho].filter(Boolean).join(' · ')}</div>}
-                  </span>
-                </button></li>)
+                <li key={x.url}>
+                  <button type="button" className={`site-item${sel === i ? ' sel' : ''}`} onClick={() => escolher(i)}>
+                    {x.fotos[0] ? <img src={x.fotos[0]} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <span className="sem" />}
+                    <span>
+                      <strong>{x.nome}</strong>
+                      <div className="preco">{x.preco != null ? brl(x.preco) : 'sem preço'}{x.preco_de != null && <span className="mudo"> · de {brl(x.preco_de)}</span>}</div>
+                      <div className="mudo">{[x.referencia && `ref. ${x.referencia}`, x.cores.join('/'), x.tamanhos.join(' ')].filter(Boolean).join(' · ')}</div>
+                      {x.disponivel === false && <div className="mudo">esgotado no site</div>}
+                      {confere && <div className="confere">Código de barras confere: {[confere.cor, confere.tamanho].filter(Boolean).join(' · ')}</div>}
+                    </span>
+                  </button>
+                  {sel === i && (
+                    <div className="site-det">
+                      {x.fotos.length > 0 && (
+                        <>
+                          <div className="mudo">Fotos para a peça (toque para tirar ou pôr):</div>
+                          <div className="site-fotos">{x.fotos.map((u) => (
+                            <button key={u} type="button" className={fotos.includes(u) ? 'sel' : ''} aria-pressed={fotos.includes(u)}
+                              onClick={() => setFotos((l) => (l.includes(u) ? l.filter((y) => y !== u) : [...l, u]))}><img src={u} alt="" loading="lazy" referrerPolicy="no-referrer" /></button>))}</div>
+                        </>)}
+                      <button type="button" className="usar" disabled={gravando} onClick={() => void usar()}>{gravando ? 'Copiando as fotos…' : `Usar este produto${fotos.length ? ` e ${fotos.length} foto(s)` : ''}`}</button>
+                      <a className="abrir" href={x.url} target="_blank" rel="noreferrer">Abrir no site ↗</a>
+                    </div>)}
+                </li>)
             })}
           </ul>)}
-        {c && (
-          <div className="cx" style={{ marginTop: '.4rem' }}>
-            <strong>{c.nome}</strong>
-            <div className="mudo">Preço original que vai para o formulário: {brl(c.preco_de ?? c.preco)} (fonte: site). <a href={c.url} target="_blank" rel="noreferrer">Ver a página ↗</a></div>
-            {c.skus.length > 0 && (
-              <Campo rotulo="Tamanho e cor desta peça (opcional)">
-                <select value={skuSel} onChange={(e) => setSkuSel(e.target.value)}>
-                  <option value="">— não preencher —</option>
-                  {c.skus.map((s) => <option key={s.nome} value={s.nome}>{s.nome}{s.ean ? ` · EAN ${s.ean}` : ''}{s.ean && s.ean === codigo ? ' (confere)' : ''}</option>)}
-                </select>
-              </Campo>)}
-            {c.fotos.length > 0 && (
-              <>
-                <div className="mudo">Foto do site para a peça (toque para escolher ou tirar):</div>
-                <div className="site-fotos">{c.fotos.map((u) => (
-                  <button key={u} type="button" className={foto === u ? 'sel' : ''} onClick={() => setFoto(foto === u ? null : u)}><img src={u} alt="" loading="lazy" referrerPolicy="no-referrer" /></button>))}</div>
-              </>)}
-            <div className="acoes">
-              <button type="button" className="sec" onClick={onFechar}>Fechar</button>
-              <button type="button" onClick={() => onEscolher(c, foto, sku)}>Usar estes dados</button>
-            </div>
-          </div>)}
+        {res && <small><a href={res.link_busca} target="_blank" rel="noreferrer">Abrir a busca no site ↗</a></small>}
+        {!c && <div className="acoes"><button type="button" className="sec" onClick={onFechar}>Fechar</button></div>}
       </div>
     </Modal>
   )

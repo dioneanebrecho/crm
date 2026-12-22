@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 // Leitura de código de barras e QR pela câmera do celular, direto no navegador — não precisa de aplicativo.
 // No Chrome do Android usa a BarcodeDetector nativa (sem baixar nada). Onde ela não existe (iPhone, por exemplo),
@@ -41,7 +42,7 @@ function bipe(hz: number, ms: number) {
     osc.start(); osc.stop(audio.currentTime + ms / 1000)
   } catch { /* som é um extra: nunca atrapalha a bipagem */ }
 }
-export function bipeOk() { bipe(1320, 90); navigator.vibrate?.(40) }
+export function bipeOk() { bipe(1320, 90); navigator.vibrate?.(80) }
 export function bipeErro() { bipe(220, 260); navigator.vibrate?.([80, 60, 80]) }
 
 export function LeitorCodigo({ onLer, onFechar, ocupado, formatos }: { onLer: (codigo: string) => void; onFechar: () => void; ocupado: boolean; formatos?: string[] }) {
@@ -51,7 +52,25 @@ export function LeitorCodigo({ onLer, onFechar, ocupado, formatos }: { onLer: (c
   const [erro, setErro] = useState<string | null>(null)
   const [pronto, setPronto] = useState(false)
   const [nativo, setNativo] = useState<boolean | null>(null)
+  const [lanterna, setLanterna] = useState<{ ligada: boolean; ligar: (v: boolean) => Promise<void> } | null>(null)
+  // celular (até 768 px): a câmera ocupa a tela toda, por cima do painel; no computador fica no lugar
+  const [cheia, setCheia] = useState(() => window.matchMedia?.(TELA_CHEIA).matches ?? false)
   useEffect(() => { ocupadoRef.current = ocupado }, [ocupado])
+  useEffect(() => {
+    const mq = window.matchMedia?.(TELA_CHEIA)
+    if (!mq) return
+    const h = () => setCheia(mq.matches)
+    mq.addEventListener?.('change', h)
+    return () => mq.removeEventListener?.('change', h)
+  }, [])
+  useEffect(() => {
+    if (!cheia) return
+    const antes = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onFechar() }
+    window.addEventListener('keydown', esc)
+    return () => { document.body.style.overflow = antes; window.removeEventListener('keydown', esc) }
+  }, [cheia, onFechar])
 
   useEffect(() => {
     let vivo = true
@@ -65,8 +84,18 @@ export function LeitorCodigo({ onLer, onFechar, ocupado, formatos }: { onLer: (c
       }
       if (!navigator.mediaDevices?.getUserMedia) { setErro('Este navegador não dá acesso à câmera.'); return }
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
+        // câmera traseira em boa resolução: código de barras fino precisa de detalhe
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
         if (!vivo) { stream.getTracks().forEach((t) => t.stop()); return }
+        const trilha = stream.getVideoTracks()[0]
+        const caps = (trilha?.getCapabilities?.() ?? {}) as MediaTrackCapabilities & { torch?: boolean }
+        if (caps.torch) {
+          const ligar = async (v: boolean) => {
+            await trilha.applyConstraints({ advanced: [{ torch: v } as MediaTrackConstraintSet] }).catch(() => undefined)
+            setLanterna((l) => (l ? { ...l, ligada: v } : l))
+          }
+          setLanterna({ ligada: false, ligar })
+        }
         if (video.current) { video.current.srcObject = stream; await video.current.play().catch(() => undefined) }
         const { detector, nativo: nat } = await criarDetector(formatos)
         if (!vivo) return
@@ -101,27 +130,32 @@ export function LeitorCodigo({ onLer, onFechar, ocupado, formatos }: { onLer: (c
     }
   }, [onLer, formatos])
 
-  return (
-    <div className="leitor">
+  const ajuda = !pronto ? 'Abrindo a câmera…'
+    : `Aponte para ${formatos ? 'o código de barras' : 'o QR da etiqueta'}. A leitura é automática${nativo === false ? ' (leitor baixado para este navegador)' : ''}.`
+  const corpo = (
+    <div className={cheia ? 'leitor leitor-cheia' : 'leitor'} role={cheia ? 'dialog' : undefined} aria-modal={cheia || undefined} aria-label="Câmera">
       <div className="leitor-topo">
-        <strong>Câmera</strong>
-        <button type="button" className="sec" onClick={onFechar}>Fechar câmera</button>
+        {cheia ? <span /> : <strong>Câmera</strong>}
+        <span className="leitor-botoes">
+          {lanterna && <button type="button" className={lanterna.ligada ? '' : 'sec'} aria-pressed={lanterna.ligada} onClick={() => void lanterna.ligar(!lanterna.ligada)}>🔦 {lanterna.ligada ? 'Apagar' : 'Lanterna'}</button>}
+          <button type="button" className="sec" onClick={onFechar}>{cheia ? '✕ Fechar' : 'Fechar câmera'}</button>
+        </span>
       </div>
       {erro
         ? <div className="erro" role="alert">{erro}</div>
         : <>
             <div className="leitor-video">
               <video ref={video} playsInline muted aria-label="Imagem da câmera para leitura do código" />
-              <span className="leitor-mira" aria-hidden />
+              <span className={`leitor-mira${formatos ? ' barras' : ''}`} aria-hidden />
             </div>
-            <p className="mudo pequeno">
-              {!pronto ? 'Abrindo a câmera…'
-                : `Aponte para ${formatos ? 'o código de barras' : 'o QR da etiqueta'}. A leitura é automática${nativo === false ? ' (leitor baixado para este navegador)' : ''}.`}
-            </p>
+            <p className="mudo pequeno leitor-ajuda">{ajuda}</p>
           </>}
     </div>
   )
+  return cheia ? createPortal(corpo, document.body) : corpo
 }
+
+const TELA_CHEIA = '(max-width: 768px)'
 
 // Formatos das etiquetas de fabricante (EAN/UPC no varejo de moda) além do QR e do Code 128 das nossas.
 export const FORMATOS_FABRICANTE = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'code_93', 'itf', 'codabar', 'qr_code', 'data_matrix']

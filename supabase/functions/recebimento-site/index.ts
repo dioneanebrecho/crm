@@ -1,10 +1,14 @@
-// POST { empresa, parceiro, termo, codigo? }  (JWT do usuário; o papel é checado em api.fornecedor_recebimento_obter)
-// Busca o modelo no site do fabricante configurado no fornecedor (compra.cfg_fornecedor: site_url, plataforma) e devolve
-// até 8 candidatos com nome, link, preço "por", preço "de", referência, cores/tamanhos (com EAN quando a loja publica) e fotos.
-// Tray: página de busca da loja + dataLayer da página do produto. Shopify e VTEX: APIs públicas de busca. Outras: JSON-LD
-// da página de busca, ou só o link de busca. Só leitura, sem gravar nada; cache em memória de 10 minutos por termo.
+// POST { empresa, parceiro, termo }  (JWT do usuário; o papel é checado em api.fornecedor_recebimento_obter)
+// Busca o modelo (ou o código de barras) no site do fabricante configurado no fornecedor (compra.cfg_fornecedor: site_url,
+// plataforma) e devolve até 8 candidatos com nome, link, preço "por", preço "de", referência, cores/tamanhos (com EAN quando
+// a loja publica) e fotos. Sem plataforma no cadastro, descobre pela página inicial (Tray, VTEX, Shopify, Nuvemshop,
+// WooCommerce). Tray: busca da loja + dataLayer do produto. Shopify e VTEX: APIs públicas. Nuvemshop, WooCommerce e outras:
+// página de busca + JSON-LD/og/variações da página do produto. Cache em memória de 10 minutos por termo.
+//
+// POST { acao: 'fotos', empresa, parceiro, recebimento, urls[] }: baixa as fotos escolhidas e grava no bucket privado
+// recebimento-fotos (empresa/recebimento/uuid.ext) com o JWT do usuário (as políticas do bucket conferem o papel).
 import { clienteUsuario, cors as corsPainel, ehUuid } from '../_shared/comum.ts'
-import { baseSegura, buscarGenerico, buscarShopify, buscarTray, buscarVtex, linkBusca, MAX, type Candidato } from './site.ts'
+import { baixarFoto, baseSegura, buscarGenerico, buscarShopify, buscarTray, buscarVtex, detectarPlataforma, linkBusca, MAX, SiteIlegivel, type Candidato } from './site.ts'
 
 const CACHE_MS = 10 * 60 * 1000
 const cache = new Map<string, { em: number; corpo: unknown }>()
@@ -23,9 +27,10 @@ const json = (req: Request, status: number, corpo: unknown) =>
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req) })
   if (req.method !== 'POST') return json(req, 405, { erro: 'Método não permitido.' })
-  let c: { empresa?: unknown; parceiro?: unknown; termo?: unknown }
+  let c: { acao?: unknown; empresa?: unknown; parceiro?: unknown; termo?: unknown; recebimento?: unknown; urls?: unknown }
   try { c = await req.json() } catch { return json(req, 400, { erro: 'Corpo inválido.' }) }
   if (!ehUuid(c.empresa) || !ehUuid(c.parceiro)) return json(req, 400, { erro: 'Empresa ou fornecedor inválido.' })
+  if (c.acao === 'fotos') return fotos(req, c)
   const termo = typeof c.termo === 'string' ? c.termo.trim().slice(0, 80) : ''
   if (termo.length < 2) return json(req, 422, { erro: 'Informe o nome do modelo ou a referência para buscar.' })
 
@@ -36,23 +41,42 @@ Deno.serve(async (req) => {
   if (!site) return json(req, 422, { erro: 'O fornecedor não tem site configurado. Informe o site em Configurar fornecedor.' })
   const base = baseSegura(site)
   if (!base) return json(req, 422, { erro: 'O site configurado no fornecedor não é um endereço público válido.' })
-  const plataforma: string | null = cfg.plataforma ?? null
-  const link = linkBusca(base, plataforma, termo)
-
-  const chave = `${base.origin}|${plataforma}|${termo.toLowerCase()}`
+  const configurada: string | null = cfg.plataforma && cfg.plataforma !== 'outra' ? cfg.plataforma : null
+  const chave = `${base.origin}|${configurada}|${termo.toLowerCase()}`
   const guardado = cache.get(chave)
   if (guardado && Date.now() - guardado.em < CACHE_MS) return json(req, 200, { ...(guardado.corpo as object), do_cache: true })
 
-  let candidatos: Candidato[] = []; let aviso: string | null = null
+  let candidatos: Candidato[] = []; let aviso: string | null = null; let plataforma = configurada
   try {
+    plataforma = configurada ?? await detectarPlataforma(base)
     if (plataforma === 'tray') candidatos = await buscarTray(base, termo)
     else if (plataforma === 'shopify') candidatos = await buscarShopify(base, termo)
     else if (plataforma === 'vtex') candidatos = await buscarVtex(base, termo)
-    else if (plataforma === 'nuvemshop') candidatos = await buscarGenerico(base, link)
-    else aviso = 'Para esta plataforma o painel só abre o site: confira o preço lá e digite.'
-  } catch (e) { aviso = `Não foi possível ler o site agora (${(e as Error).message}). Abra o link e digite o preço.` }
+    else candidatos = await buscarGenerico(base, termo, plataforma)
+  } catch (e) {
+    aviso = e instanceof SiteIlegivel ? e.message : `Não foi possível ler o site agora (${(e as Error).message}). Use “Abrir no site” e digite os dados.`
+  }
+  const link = linkBusca(base, plataforma, termo)
   const corpo = { termo, plataforma, link_busca: link, candidatos: candidatos.slice(0, MAX), aviso }
   if (!aviso) cache.set(chave, { em: Date.now(), corpo })
   if (cache.size > 300) cache.delete(cache.keys().next().value!)
   return json(req, 200, { ...corpo, do_cache: false })
 })
+
+// Fotos escolhidas no site → armazenamento do CRM (não só o link): a peça não depende do site continuar no ar.
+async function fotos(req: Request, c: { empresa?: unknown; parceiro?: unknown; recebimento?: unknown; urls?: unknown }): Promise<Response> {
+  if (!ehUuid(c.recebimento)) return json(req, 400, { erro: 'Recebimento inválido.' })
+  const urls = Array.isArray(c.urls) ? c.urls.filter((u): u is string => typeof u === 'string').slice(0, 8) : []
+  if (!urls.length) return json(req, 422, { erro: 'Nenhuma foto escolhida.' })
+  const cli = clienteUsuario(req)
+  const { error } = await cli.rpc('fornecedor_recebimento_obter', { p_empresa: c.empresa, p_parceiro: c.parceiro })
+  if (error) return json(req, error.code === '42501' ? 403 : 500, { erro: error.code === '42501' ? 'Sem permissão para o recebimento.' : 'Não foi possível conferir o acesso.' })
+  const saida: { url: string; path: string | null }[] = await Promise.all(urls.map(async (url) => {
+    const f = await baixarFoto(url)
+    if (!f) return { url, path: null }
+    const path = `${c.empresa}/${c.recebimento}/${crypto.randomUUID()}.${f.ext}`
+    const { error: e } = await cli.storage.from('recebimento-fotos').upload(path, f.bytes, { contentType: f.tipo, upsert: false })
+    return { url, path: e ? null : path }
+  }))
+  return json(req, 200, { fotos: saida })
+}

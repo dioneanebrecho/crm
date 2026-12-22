@@ -47,6 +47,33 @@ async function baixar(url: string, aceitar = 'text/html'): Promise<{ ok: boolean
   } catch { return { ok: false, status: 0, corpo: '' } } finally { clearTimeout(t) }
 }
 
+/** Erro de leitura que deve chegar à pessoa como está (site bloqueou, sem resposta). */
+export class SiteIlegivel extends Error {}
+const BLOQUEIO = /cf-chl|challenge-platform|Attention Required|captcha|Access denied|Just a moment/i
+function conferir(r: { ok: boolean; status: number; corpo: string }) {
+  if (r.status === 403 || r.status === 429 || r.status === 503 || (!r.ok && BLOQUEIO.test(r.corpo.slice(0, 5000))))
+    throw new SiteIlegivel('O site do fornecedor não permite leitura automática. Use “Abrir no site” e digite os dados.')
+  if (r.status === 0) throw new SiteIlegivel('O site do fornecedor não respondeu a tempo. Tente de novo ou use “Abrir no site”.')
+}
+
+// ---------------------------------------------------------------- detecção da plataforma (cadastro sem plataforma)
+const deteccoes = new Map<string, { em: number; plataforma: string }>()
+export async function detectarPlataforma(base: URL): Promise<string> {
+  const g = deteccoes.get(base.origin)
+  if (g && Date.now() - g.em < 6 * 3600_000) return g.plataforma
+  const r = await baixar(`${base.origin}/`)
+  conferir(r)
+  const h = r.corpo
+  const plataforma = /tcdn\.com\.br|tray\.com\.br|traycorp|\/loja\/busca\.php/i.test(h) ? 'tray'
+    : /vteximg|vtexassets|vtex\.render|vtexcommercestable/i.test(h) ? 'vtex'
+    : /cdn\.shopify\.com|Shopify\.theme|shopify-section/i.test(h) ? 'shopify'
+    : /nuvemshop|tiendanube|mitiendanube|d26lpennugtm8s\.cloudfront/i.test(h) ? 'nuvemshop'
+    : /woocommerce|wc-block|wp-content\/plugins\/woocommerce/i.test(h) ? 'woocommerce'
+    : 'outra'
+  deteccoes.set(base.origin, { em: Date.now(), plataforma })
+  return plataforma
+}
+
 // ---------------------------------------------------------------- Tray
 const semMiniatura = (u: string) => u.replace(/\/img_prod\/(\d+)\/\d{2,3}_/, '/img_prod/$1/')
 function cardsTray(html: string, base: URL): { nome: string; url: string; preco: number | null; foto: string | null; disponivel: boolean }[] {
@@ -84,12 +111,13 @@ function produtoTray(html: string, url: string): Partial<Candidato> {
     preco: por ?? de, preco_de: de && por && de > por ? de : null,
     referencia: d.reference ? String(d.reference) : null, modelo: d.model ? String(d.model) : null,
     skus, cores: unico(skus.map((s) => s.cor).filter((x): x is string => !!x)), tamanhos: unico(skus.map((s) => s.tamanho).filter((x): x is string => !!x)),
-    fotos: fotos.slice(0, 8), disponivel: d.availability ? d.availability === 'YES' : null,
+    fotos: fotos.slice(0, 12), disponivel: d.availability ? d.availability === 'YES' : null,
   }
 }
 
 export async function buscarTray(base: URL, termo: string): Promise<Candidato[]> {
   const r = await baixar(`${base.origin}/loja/busca.php?palavra_busca=${encodeURIComponent(termo)}`)
+  conferir(r)
   if (!r.ok) throw new Error(`a busca do site respondeu ${r.status || 'sem conexão'}`)
   const cards = cardsTray(r.corpo, base)
   return Promise.all(cards.map(async (c) => {
@@ -106,6 +134,7 @@ export async function buscarTray(base: URL, termo: string): Promise<Candidato[]>
 // ---------------------------------------------------------------- Shopify e VTEX (APIs públicas de busca)
 export async function buscarShopify(base: URL, termo: string): Promise<Candidato[]> {
   const r = await baixar(`${base.origin}/search/suggest.json?q=${encodeURIComponent(termo)}&resources[type]=product&resources[limit]=${MAX}`, 'application/json')
+  conferir(r)
   if (!r.ok) throw new Error(`a busca do site respondeu ${r.status || 'sem conexão'}`)
   const prods: Record<string, any>[] = JSON.parse(r.corpo)?.resources?.results?.products ?? []
   return Promise.all(prods.slice(0, MAX).map(async (p) => {
@@ -124,6 +153,7 @@ export async function buscarShopify(base: URL, termo: string): Promise<Candidato
 
 export async function buscarVtex(base: URL, termo: string): Promise<Candidato[]> {
   const r = await baixar(`${base.origin}/api/catalog_system/pub/products/search?ft=${encodeURIComponent(termo)}&_from=0&_to=${MAX - 1}`, 'application/json')
+  conferir(r)
   if (!r.ok) throw new Error(`a busca do site respondeu ${r.status || 'sem conexão'}`)
   const prods: Record<string, any>[] = JSON.parse(r.corpo) ?? []
   return prods.slice(0, MAX).map((p) => {
@@ -141,36 +171,144 @@ export async function buscarVtex(base: URL, termo: string): Promise<Candidato[]>
   })
 }
 
-// ---------------------------------------------------------------- genérico (JSON-LD da página de busca)
-export async function buscarGenerico(base: URL, link: string): Promise<Candidato[]> {
-  const r = await baixar(link)
-  if (!r.ok) return []
-  const saida: Candidato[] = []
+// ---------------------------------------------------------------- genérico: JSON-LD, og:* e variações publicadas na página
+const meta = (html: string, prop: string) => {
+  const m = html.match(new RegExp(`<meta[^>]+(?:property|name)=["']${prop}["'][^>]*content=["']([^"']*)["']`, 'i'))
+    ?? html.match(new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]*(?:property|name)=["']${prop}["']`, 'i'))
+  return m ? texto(m[1]) : null
+}
+const desescapar = (s: string) => s.replace(/&quot;/g, '"').replace(/&#0?34;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, '&')
+const absoluta = (u: string, base: URL) => { try { return new URL(u.startsWith('//') ? `https:${u}` : u, base).href } catch { return null } }
+const TAM = /^(PP|P|M|G|GG|XG|XGG|EG|EGG|U|UN|UNICO|ÚNICO|TAMANHO ÚNICO|\d{2})$/i
+
+function ldProdutos(html: string): Record<string, any>[] {
+  const achados: Record<string, any>[] = []
   const visitar = (o: any) => {
-    if (!o || typeof o !== 'object' || saida.length >= MAX) return
+    if (!o || typeof o !== 'object') return
     if (Array.isArray(o)) { o.forEach(visitar); return }
     const tipo = ([] as string[]).concat(o['@type'] ?? [])
-    if (tipo.includes('Product') && o.name) {
-      const of = ([] as any[]).concat(o.offers ?? [])[0] ?? {}
-      const url = mesmoSite(String(o.url ?? of.url ?? ''), base)
-      if (url) saida.push({ nome: texto(String(o.name)), url, preco: num(of.price ?? of.lowPrice), preco_de: null, referencia: o.sku ?? o.mpn ?? null, modelo: null,
-        cores: [], tamanhos: [], skus: o.gtin13 ? [{ nome: '', cor: null, tamanho: null, ean: String(o.gtin13), preco: num(of.price), disponivel: null }] : [],
-        fotos: ([] as string[]).concat(o.image ?? []).map(String).slice(0, 8), disponivel: of.availability ? /InStock/i.test(String(of.availability)) : null })
-      return
-    }
+    if (tipo.includes('Product') || tipo.includes('ProductGroup')) { achados.push(o); return }
     for (const v of Object.values(o)) visitar(v)
   }
-  for (const m of r.corpo.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) { try { visitar(JSON.parse(m[1])) } catch { /* bloco inválido */ } }
-  return saida
+  for (const m of html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) { try { visitar(JSON.parse(m[1].trim())) } catch { /* bloco inválido */ } }
+  return achados
+}
+
+/** Lê uma página de produto de qualquer plataforma: JSON-LD (Product/ProductGroup), og:*, Nuvemshop (data-variants) e WooCommerce (data-product_variations). */
+export function produtoGenerico(html: string, url: string, base: URL): Candidato | null {
+  const ld = ldProdutos(html)[0] ?? {}
+  const ofertas = ([] as any[]).concat(ld.offers?.offers ?? ld.offers ?? [])
+  const variantesLd = ([] as any[]).concat(ld.hasVariant ?? [])
+  const skus: Sku[] = []
+  for (const v of variantesLd) {
+    const of = ([] as any[]).concat(v.offers ?? [])[0] ?? {}
+    skus.push({ nome: texto(String(v.name ?? '')), cor: v.color ?? null, tamanho: v.size ?? null, ean: String(v.gtin13 ?? v.gtin ?? v.gtin14 ?? '') || null,
+      preco: num(of.price), disponivel: of.availability ? /InStock/i.test(String(of.availability)) : null })
+  }
+  // Nuvemshop: <form ... data-variants="[{...}]">
+  const dv = html.match(/data-variants=(["'])(\[[\s\S]*?\])\1/)?.[2]
+  if (dv && !skus.length) {
+    try {
+      for (const v of JSON.parse(desescapar(dv)) as Record<string, any>[]) {
+        const ops = [v.option0, v.option1, v.option2].filter(Boolean).map(String)
+        const tam = ops.find((o) => TAM.test(o.trim())) ?? null
+        skus.push({ nome: ops.join(' / '), cor: ops.find((o) => o !== tam) ?? null, tamanho: tam, ean: v.barcode ? String(v.barcode) : null,
+          preco: num(v.price_number ?? v.price_short), disponivel: v.available ?? (v.stock == null ? null : v.stock > 0) })
+      }
+    } catch { /* sem variações legíveis */ }
+  }
+  // WooCommerce: <form ... data-product_variations="[...]">
+  const wv = html.match(/data-product_variations=(["'])(\[[\s\S]*?\])\1/)?.[2]
+  if (wv && !skus.length) {
+    try {
+      for (const v of JSON.parse(desescapar(wv)) as Record<string, any>[]) {
+        const at = Object.entries(v.attributes ?? {}).map(([k, x]) => [k.toLowerCase(), String(x)] as const)
+        const tam = at.find(([k]) => /tamanho|size/.test(k))?.[1] ?? null
+        const cor = at.find(([k]) => /cor|color/.test(k))?.[1] ?? null
+        skus.push({ nome: at.map(([, x]) => x).join(' / '), cor, tamanho: tam ? tam.toUpperCase() : null, ean: v.gtin || v.ean || null,
+          preco: num(v.display_price), disponivel: v.is_in_stock ?? null })
+      }
+    } catch { /* sem variações legíveis */ }
+  }
+  const nome = ld.name ? texto(String(ld.name)) : meta(html, 'og:title') ?? texto(html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? '')
+  if (!nome) return null
+  const precos = ofertas.map((o) => num(o.price ?? o.lowPrice)).filter((x): x is number => x != null)
+  const por = precos.length ? Math.min(...precos) : num(meta(html, 'product:price:amount') ?? meta(html, 'og:price:amount'))
+  const de = num(meta(html, 'product:original_price:amount')) ?? num(html.match(/<del[^>]*>[\s\S]*?([\d.]+,\d{2})[\s\S]*?<\/del>/i)?.[1])
+  const fotos = unico([...([] as any[]).concat(ld.image ?? []).map((i) => (typeof i === 'string' ? i : i?.url)), meta(html, 'og:image'),
+    ...[...html.matchAll(/<meta[^>]+property=["']og:image["'][^>]*content=["']([^"']+)["']/gi)].map((m) => m[1])]
+    .filter((x): x is string => !!x).map((u) => absoluta(u, base)).filter((x): x is string => !!x))
+  if (ld.gtin13 && !skus.length) skus.push({ nome: '', cor: null, tamanho: null, ean: String(ld.gtin13), preco: por, disponivel: null })
+  const disp = ofertas.length ? ofertas.some((o) => /InStock/i.test(String(o.availability ?? ''))) : null
+  return {
+    nome, url, preco: por ?? null, preco_de: de && por && de > por ? de : null, referencia: ld.sku ?? ld.mpn ?? ld.productID ?? null, modelo: null,
+    cores: unico(skus.map((x) => x.cor).filter((x): x is string => !!x)), tamanhos: unico(skus.map((x) => x.tamanho).filter((x): x is string => !!x)),
+    skus: skus.filter((x) => x.tamanho || x.cor || x.ean), fotos: fotos.slice(0, 12), disponivel: disp,
+  }
+}
+
+/** Links de produto numa página de busca (sem JSON-LD): padrões comuns de URL de produto. */
+function linksProduto(html: string, base: URL): string[] {
+  const urls: string[] = []
+  for (const m of html.matchAll(/<a[^>]+href=["']([^"'#]+)["']/gi)) {
+    const u = mesmoSite(m[1], base); if (!u) continue
+    const p = new URL(u).pathname
+    if (/\/(produtos?|product|products|p)\/[^/]+|\/[^/]+\/p\/?$|-p\d+|\.html$/i.test(p) && !/\/(categoria|category|collections?|busca|search|carrinho|cart|conta|account)\b/i.test(p)) urls.push(u.split('?')[0])
+  }
+  return unico(urls).slice(0, MAX)
+}
+
+/** Busca genérica: tenta a página de busca da plataforma (ou as mais comuns) e lê cada produto encontrado. */
+export async function buscarGenerico(base: URL, termo: string, plataforma: string | null): Promise<Candidato[]> {
+  const q = encodeURIComponent(termo)
+  const tentativas = plataforma === 'nuvemshop' ? [`/search/?q=${q}`] : plataforma === 'woocommerce' ? [`/?s=${q}&post_type=product`]
+    : [`/search?q=${q}`, `/busca?q=${q}`, `/?s=${q}&post_type=product`, `/catalogsearch/result/?q=${q}`]
+  for (const t of tentativas) {
+    const r = await baixar(`${base.origin}${t}`)
+    conferir(r)
+    if (!r.ok) continue
+    // WooCommerce com um único resultado redireciona direto para o produto
+    const direto = produtoGenerico(r.corpo, `${base.origin}${t}`, base)
+    const links = linksProduto(r.corpo, base)
+    if (!links.length && direto && ldProdutos(r.corpo).length) return [direto]
+    if (!links.length) continue
+    const lidos = await Promise.all(links.map(async (u) => { const p = await baixar(u); return p.ok ? produtoGenerico(p.corpo, u, base) : null }))
+    const ok = lidos.filter((x): x is Candidato => !!x)
+    const t2 = termo.toLowerCase()
+    // páginas de busca trazem vitrines e "mais vendidos": fica com o que tem o termo no nome, se houver
+    const comTermo = ok.filter((c) => c.nome.toLowerCase().includes(t2) || (c.referencia ?? '').toLowerCase() === t2)
+    return (comTermo.length ? comTermo : ok).slice(0, MAX)
+  }
+  return []
 }
 
 export function linkBusca(base: URL, plataforma: string | null, termo: string): string {
   const q = encodeURIComponent(termo)
   switch (plataforma) {
     case 'tray': return `${base.origin}/loja/busca.php?palavra_busca=${q}`
-    case 'shopify': case 'nuvemshop': return `${base.origin}/search?q=${q}`
+    case 'shopify': return `${base.origin}/search?q=${q}`
+    case 'nuvemshop': return `${base.origin}/search/?q=${q}`
+    case 'woocommerce': return `${base.origin}/?s=${q}&post_type=product`
     case 'vtex': return `${base.origin}/${q}?_q=${q}&map=ft`
     default: return `${base.origin}${base.pathname}`
   }
 }
 
+
+// ---------------------------------------------------------------- fotos do site para o armazenamento do CRM
+const TIPOS_IMG: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }
+/** Baixa uma foto pública (só https, host público, imagem até 8 MB). */
+export async function baixarFoto(url: string): Promise<{ bytes: Uint8Array; tipo: string; ext: string } | null> {
+  let u: URL
+  try { u = new URL(url) } catch { return null }
+  if (u.protocol !== 'https:' || !baseSegura(u.origin)) return null
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), PRAZO)
+  try {
+    const r = await fetch(u.href, { headers: { 'User-Agent': UA, Accept: 'image/*' }, redirect: 'follow', signal: ctl.signal })
+    const tipo = (r.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+    if (!r.ok || !TIPOS_IMG[tipo]) return null
+    const bytes = new Uint8Array(await r.arrayBuffer())
+    if (bytes.length > 8 * 1024 * 1024 || bytes.length < 200) return null
+    return { bytes, tipo, ext: TIPOS_IMG[tipo] }
+  } catch { return null } finally { clearTimeout(t) }
+}

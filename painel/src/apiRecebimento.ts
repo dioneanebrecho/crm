@@ -35,6 +35,8 @@ export interface DadosCaptura {
   preco_original?: number | null; preco_original_fonte?: FontePreco | null; preco_original_url?: string | null
   custo_unit?: number | null; custo_provisorio?: boolean; preco_venda?: number | null; exibir_preco_original?: boolean
   origem_sugestao?: OrigemSugestao | null; peca_id?: string | null; variacao_id?: string | null
+  /** leitura.ean_site: EAN do tamanho no site do fabricante quando difere do código bipado (código adicional). */
+  leitura?: Record<string, unknown>
 }
 export interface Captura extends Required<Pick<DadosCaptura, 'fotos'>> {
   id: string; seq: number; status: StatusCaptura; recebimento_id: string
@@ -44,6 +46,7 @@ export interface Captura extends Required<Pick<DadosCaptura, 'fotos'>> {
   preco_original: number | null; preco_original_fonte: FontePreco | null; preco_original_url: string | null
   custo_unit: number | null; custo_provisorio: boolean; preco_venda: number | null; exibir_preco_original: boolean
   origem_sugestao: OrigemSugestao | null; peca_id: string | null; variacao_id: string | null; peca_codigo: string | null
+  leitura: Record<string, unknown> | null
   unidades: UnidadeCaptura[]; criado_em: string
 }
 export interface Recebimento {
@@ -114,6 +117,9 @@ export const apiRecebimento = {
   inventarioDivergencias: (empresa: string, recebimento: string) => rpc<Divergencia[]>('inventario_divergencias', { ...e(empresa), p_recebimento: recebimento }),
   /** Edge Function recebimento-site: procura o modelo no site do fabricante configurado no fornecedor. */
   buscarSite: (empresa: string, parceiro: string, termo: string) => funcao<BuscaSite>('recebimento-site', { empresa, parceiro, termo }),
+  /** Copia as fotos escolhidas no site para o bucket privado do recebimento; path null = não deu para copiar aquela. */
+  fotosDoSite: (empresa: string, parceiro: string, recebimento: string, urls: string[]) =>
+    funcao<{ fotos: { url: string; path: string | null }[] }>('recebimento-site', { acao: 'fotos', empresa, parceiro, recebimento, urls }),
 }
 
 // Fotos: bucket PRIVADO (a foto da etiqueta mostra o preço de fábrica). Caminho empresa/recebimento/uuid.jpg; exibição por URL assinada.

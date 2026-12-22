@@ -492,6 +492,8 @@ export const AJUDA: Record<string, Verbete> = {
       '“Ler pela câmera” lê o código de barras ao vivo (só no endereço publicado, com https). “Foto da etiqueta” tira uma foto, lê o código dela e guarda a foto; funciona também no endereço de teste da rede local.',
       '“Buscar no site do fabricante” procura o nome do modelo no site configurado no fornecedor e traz nome, preço “por” e “de”, referência, tamanhos e fotos. Ao escolher, o preço original entra com a fonte Site e a foto do site pode virar foto da peça. Confira antes de salvar; se não achar, digite o preço original.',
       'Sites como o da Vanessa Ottoboni publicam o código de barras de cada tamanho na página do produto: quando o código bipado confere, a busca já marca o produto e o tamanho.',
+      'Na busca no site, sem fornecedor na sessão (inventário) você escolhe o fornecedor ali mesmo. Se o código bipado não existir no site (código interno da etiqueta), busque pelo nome do modelo. Ao usar o produto, as fotos escolhidas são copiadas para o CRM e a grade do site (tamanhos com o código de barras de cada um) aparece como botões no tamanho.',
+      'No celular, a câmera abre em tela cheia, com lanterna quando o aparelho tem; ao ler o código ela vibra e fecha sozinha.',
       'Ctrl/⌘ + Enter em qualquer campo do formulário é o mesmo que “Salvar e imprimir”.',
       '“Salvar pendente” guarda a captura sem etiqueta (falta preço, custo ou grupo). Pendentes impedem finalizar: etiquete ou descarte antes.',
       '“Repetir última” copia os dados da captura anterior (mesmo modelo, outro tamanho ou outra cor): ajuste o tamanho e a quantidade e salve.',
