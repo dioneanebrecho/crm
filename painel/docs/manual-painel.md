@@ -1,6 +1,6 @@
 # Manual do painel Ane Brechó
 
-Documentação v0.15.1 · atualizada em 22/12/2026. Gerado de src/ajuda/conteudo.ts; não edite este arquivo à mão.
+Documentação v0.15.2 · atualizada em 22/12/2026. Gerado de src/ajuda/conteudo.ts; não edite este arquivo à mão.
 
 ## Início
 
@@ -230,6 +230,27 @@ Documentação v0.15.1 · atualizada em 22/12/2026. Gerado de src/ajuda/conteudo
 
 1. **Central de vendas** — Aqui você acompanha ao vivo a fila de cada peça, as reservas e os links de pagamento.
 2. **Jornada da peça** — Cada peça mostra quem está na fila, quem reservou, o prazo e o estado do pagamento até a entrega.
+
+### Pedidos
+
+**O que é.** Todos os pedidos de venda do CRM, de qualquer canal. O pedido nasce quando a peça é reservada (live, link, WhatsApp ou pedido manual) e muda de status sozinho conforme a cobrança, o pagamento e a Expedição.
+
+**Caso de uso.** Uma cliente pede uma peça pelo WhatsApp: você clica em Novo pedido, escolhe a cliente e bipa o código. A peça fica reservada na hora e o pedido nasce como Pré-pedido. Depois você gera a cobrança e acompanha até a entrega.
+
+**Dicas**
+
+- Se a cliente já tem um pedido em aberto, a nova peça entra nele.
+- Olhe “Reserva vence em 1 h” para cobrar antes de a peça ser liberada.
+- Ao marcar como pago, escreva como o pagamento foi conferido: a informação fica registrada.
+- Tirar uma peça ou cancelar o pedido devolve a peça para a venda ou para a próxima da fila.
+
+**Tutorial guiado**
+
+1. **Pedidos** — Aqui você acompanha cada pedido, da reserva da peça até a entrega.
+2. **Novo pedido** — Use para vendas por WhatsApp, loja ou telefone: escolha a cliente, o canal e a peça.
+3. **Resumo** — Quantos pedidos faltam pagar, quais reservas estão para vencer e o que já pode ser separado.
+4. **Localizar** — Busque por cliente, número do pedido ou código da peça, e filtre por situação financeira e período.
+5. **Detalhe do pedido** — Clique em uma linha para adicionar peças, gerar cobrança, marcar como pago, cancelar ou ver o histórico.
 
 ### Caixa de entrada
 

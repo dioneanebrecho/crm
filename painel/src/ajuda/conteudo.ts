@@ -19,7 +19,7 @@ export interface Verbete {
   passos: PassoTour[]  // tutorial guiado da tela
 }
 
-export const VERSAO_DOC = '0.15.1'
+export const VERSAO_DOC = '0.15.2'
 export const ATUALIZADO_EM = '2026-12-22'
 
 // escopo da tela aberta (só o painel visível responde aos seletores)
@@ -43,6 +43,26 @@ export const AJUDA: Record<string, Verbete> = {
       { alvo: `${T} .topo button`, titulo: 'Nova peça', texto: 'Clique aqui para cadastrar uma peça. Você informa nome, categoria, marca, condição, custo e preço, e monta a grade.' },
       { alvo: `${T} .busca`, titulo: 'Localizar', texto: 'Busque por nome, código ou marca. Os filtros ajudam a achar o que precisa de foto, preço ou revisão.' },
       { alvo: `${T} table`, titulo: 'Lista de peças', texto: 'Cada linha é uma peça. Clique em Editar para ajustar dados, fotos e grade, ou para gerar as etiquetas.' },
+    ],
+  },
+  pedidos: {
+    titulo: 'Pedidos',
+    explicacao:
+      'Todos os pedidos de venda do CRM, de qualquer canal. O pedido nasce quando a peça é reservada (live, link, WhatsApp ou pedido manual) e muda de status sozinho conforme a cobrança, o pagamento e a Expedição.',
+    casoDeUso:
+      'Uma cliente pede uma peça pelo WhatsApp: você clica em Novo pedido, escolhe a cliente e bipa o código. A peça fica reservada na hora e o pedido nasce como Pré-pedido. Depois você gera a cobrança e acompanha até a entrega.',
+    dicas: [
+      'Se a cliente já tem um pedido em aberto, a nova peça entra nele.',
+      'Olhe “Reserva vence em 1 h” para cobrar antes de a peça ser liberada.',
+      'Ao marcar como pago, escreva como o pagamento foi conferido: a informação fica registrada.',
+      'Tirar uma peça ou cancelar o pedido devolve a peça para a venda ou para a próxima da fila.',
+    ],
+    passos: [
+      { titulo: 'Pedidos', texto: 'Aqui você acompanha cada pedido, da reserva da peça até a entrega.' },
+      { alvo: `${T} .topo button`, titulo: 'Novo pedido', texto: 'Use para vendas por WhatsApp, loja ou telefone: escolha a cliente, o canal e a peça.' },
+      { alvo: `${T} .resumo-faixa`, titulo: 'Resumo', texto: 'Quantos pedidos faltam pagar, quais reservas estão para vencer e o que já pode ser separado.' },
+      { alvo: `${T} .filtros`, titulo: 'Localizar', texto: 'Busque por cliente, número do pedido ou código da peça, e filtre por situação financeira e período.' },
+      { titulo: 'Detalhe do pedido', texto: 'Clique em uma linha para adicionar peças, gerar cobrança, marcar como pago, cancelar ou ver o histórico.' },
     ],
   },
   estoque: {
