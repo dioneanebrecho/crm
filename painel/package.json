@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "node scripts/verificar-ajuda.mjs && tsc --noEmit && vite build",
+    "dev": "node scripts/copiar-ocr.mjs && vite",
+    "build": "node scripts/copiar-ocr.mjs && node scripts/verificar-ajuda.mjs && tsc --noEmit && vite build",
     "preview": "vite preview",
     "ajuda:manual": "node scripts/verificar-ajuda.mjs --manual"
   },
@@ -15,10 +15,12 @@
     "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
     "@fontsource/cormorant-garamond": "^5.3.0",
     "@supabase/supabase-js": "^2.45.0",
+    "@tesseract.js-data/por": "1.0.0",
     "barcode-detector": "^3.2.5",
     "qrcode-generator": "^2.0.4",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "tesseract.js": "7.0.0"
   },
   "devDependencies": {
     "@types/react": "^18.3.3",

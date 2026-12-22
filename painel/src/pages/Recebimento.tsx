@@ -11,7 +11,8 @@ import { tamLabel } from '../tamanhos'
 import { apiGrupos } from '../apiGrupos'
 import { ComboBusca, type OpcaoCombo } from '../ComboBusca'
 import { MarcaInput } from '../CampoMarca'
-import { bipeErro, bipeOk, FORMATOS_FABRICANTE, lerCodigoDaFoto } from '../LeitorCodigo'
+import { bipeErro, bipeOk, FORMATOS_FABRICANTE, lerFotoEtiqueta } from '../LeitorCodigo'
+import { lerEtiqueta, mesmaPalavra, resumoEtiqueta, termosDaEtiqueta, type LeituraEtiqueta } from '../ocrEtiqueta'
 import LerEtiqueta from '../LerEtiqueta'
 import { codigoLido } from '../codigoEtiqueta'
 import { useEstadoTela } from '../abas'
@@ -101,6 +102,12 @@ const CSS = `
 .modal .site-det .abrir { font-size: .85rem; justify-self: start; }
 @media (max-width: 768px) { .modal .site-item { grid-template-columns: 96px 1fr; min-height: 120px; } .modal .site-item img, .modal .site-item .sem { width: 96px; height: 128px; }
   .modal .site-fotos img { width: 84px; height: 112px; } .modal .site button, .modal .site select, .modal .site input { min-height: 48px; } }
+.rf .nao-achado { border: 2px solid var(--aviso); border-radius: 12px; padding: .7rem .8rem; margin: .6rem 0; display: grid; gap: .5rem; background: var(--card); scroll-margin-top: .5rem; }
+.rf .nao-achado .t { font-weight: 700; }
+.rf .nao-achado .lido { text-align: left; background: var(--card2); border: 1px dashed var(--borda); border-radius: 10px; padding: .5rem .6rem; color: var(--txt); font-size: .95rem; }
+.rf .nao-achado .prim { min-height: 52px; font-size: 1.05rem; font-weight: 700; }
+.rf .nao-achado .corr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem; }
+.rf .resumo-sessao { display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; margin: 0 0 .6rem; }
 .rf .grade-site { display: flex; gap: .35rem; flex-wrap: wrap; margin-bottom: .35rem; }
 .rf .grade-site button { min-width: 3.4rem; min-height: 48px; font-weight: 700; display: grid; line-height: 1.1; }
 .rf .grade-site button small { font-weight: 400; font-size: .7rem; opacity: .8; }
@@ -439,15 +446,25 @@ function Sessao({ ctx, id, pode, onVoltar }: { ctx: Contexto; id: string; pode: 
             Inventário #{d.numero}{d.fornecedor_nome ? ` · ${d.fornecedor_nome}` : ''}</Titulo>
         : <Titulo ajuda={<>Bipe ou fotografe cada peça. “Salvar e imprimir” grava, cria as unidades e imprime a etiqueta do rolo (mesmo desenho e medidas da aba Etiquetas da peça). No celular, deixe a impressão desligada e imprima depois no computador da Argox com “Imprimir não impressas”.</>}>
             Recebimento #{d.numero} · {d.fornecedor_nome ?? 'Sem fornecedor'}</Titulo>}
+      <div className="resumo-sessao">
+        <span className={`st ${STATUS_REC[d.status]?.[1] ?? ''}`}>{STATUS_REC[d.status]?.[0] ?? d.status}</span>
+        <span className="cont"><span><strong>{pecas}</strong> peças</span><span><strong>{etiquetadas}</strong> {inv ? 'contadas' : 'etiquetadas'}</span>{pendentes > 0 && <span><strong>{pendentes}</strong> pendentes</span>}</span>
+      </div>
+      {d.status === 'capturada' && <div className="aviso">{inv ? 'Inventário finalizado' : 'Recebimento finalizado'}. Para capturar mais peças, use “Reabrir” no fim da tela.</div>}
+      {capturando && inv && !editar && (
+        <FormInventario ctx={ctx} rec={d} imprimirAqui={aqui}
+          onSalvo={() => { setVersaoImp((v) => v + 1); setVersaoDiv((v) => v + 1); r.recarregar() }} />)}
+      {capturando && (!inv || editar) && (
+        <FormCaptura key={editar?.id ?? 'nova'} ctx={ctx} rec={d} imprimirAqui={aqui} editando={editar}
+          ultima={d.capturas.find((c) => c.status !== 'descartada' && c.id !== editar?.id) ?? null}
+          onSalvo={() => { setEditar(null); setVersaoImp((v) => v + 1); r.recarregar() }} onCancelarEdicao={() => setEditar(null)} />)}
+      {inv && <Divergencias ctx={ctx} rec={d} versao={versaoDiv} />}
       <div className="cx">
-        <div className="linha" style={{ justifyContent: 'space-between' }}>
+        <div className="linha" style={{ justifyContent: 'space-between', marginBottom: '.5rem' }}>
           <span className="mudo">{inv ? 'Contagem de peças já cadastradas' : CENARIO[d.cenario]} · {d.local_nome ?? '—'} · aberto em {dh(d.criado_em)}{d.qtd_caixas ? ` · ${d.qtd_caixas} caixa(s)` : ''}</span>
           <span className={`st ${STATUS_REC[d.status]?.[1] ?? ''}`}>{STATUS_REC[d.status]?.[0] ?? d.status}</span>
         </div>
-        <div className="cont" style={{ margin: '.5rem 0' }}>
-          <span><strong>{pecas}</strong> peças</span><span><strong>{etiquetadas}</strong> {inv ? 'contadas' : 'etiquetadas'}</span><span><strong>{pendentes}</strong> pendentes</span>
-          {d.liberar_venda_antes_conciliar && <span>venda liberada</span>}
-        </div>
+        {d.liberar_venda_antes_conciliar && <div className="cont" style={{ margin: '.5rem 0' }}><span>venda liberada</span></div>}
         <div className="barra" style={{ margin: 0 }}>
           <label className="chk" title="Fica lembrado neste aparelho"><input type="checkbox" checked={aqui} onChange={(e) => setAqui(e.target.checked)} /> 🖨 Imprimir ao salvar neste aparelho</label>
           {naoImpressas.length > 0 && <button className="sec" onClick={imprimirPendentes}>Imprimir não impressas ({naoImpressas.length})</button>}
@@ -462,22 +479,90 @@ function Sessao({ ctx, id, pode, onVoltar }: { ctx: Contexto; id: string; pode: 
         </div>
         {erro && <div className="erro" role="alert">{erro}</div>}
         {info && <div className="aviso ok" role="status">{info}</div>}
-        {d.status === 'capturada' && <div className="aviso">{inv ? 'Inventário finalizado' : 'Recebimento finalizado'}. Para capturar mais peças, use “Reabrir”.</div>}
       </div>
-      {capturando && inv && !editar && (
-        <FormInventario ctx={ctx} rec={d} imprimirAqui={aqui}
-          onSalvo={() => { setVersaoImp((v) => v + 1); setVersaoDiv((v) => v + 1); r.recarregar() }} />)}
-      {capturando && (!inv || editar) && (
-        <FormCaptura key={editar?.id ?? 'nova'} ctx={ctx} rec={d} imprimirAqui={aqui} editando={editar}
-          ultima={d.capturas.find((c) => c.status !== 'descartada' && c.id !== editar?.id) ?? null}
-          onSalvo={() => { setEditar(null); setVersaoImp((v) => v + 1); r.recarregar() }} onCancelarEdicao={() => setEditar(null)} />)}
-      {inv && <Divergencias ctx={ctx} rec={d} versao={versaoDiv} />}
       <ListaCapturas ctx={ctx} rec={d} pode={pode} impressas={jaImpressas} onImpresso={() => setVersaoImp((v) => v + 1)} onEditar={(c) => { setEditar(c); window.scrollTo({ top: 0, behavior: 'smooth' }) }} onMudou={r.recarregar} />
       {cfgAberta && d.fornecedor_parceiro_id && (
         <ModalFornecedor ctx={ctx} parceiro={d.fornecedor_parceiro_id} nome={d.fornecedor_nome ?? ''} somenteLeitura={!podeCfg}
           onFechar={() => setCfgAberta(false)} onSalvo={() => { setCfgAberta(false); r.recarregar() }} />)}
     </>
   )
+}
+
+/* ───────────── Leitura dos textos da etiqueta (OCR no aparelho) ───────────── */
+
+function useEtiqueta() {
+  const [etq, setEtq] = useState<LeituraEtiqueta | null>(null)
+  const [lendo, setLendo] = useState(false)
+  const seq = useRef(0)
+  const ler = useCallback(async (img: Blob | null): Promise<LeituraEtiqueta | null> => {
+    if (!img) return null
+    const id = ++seq.current
+    setLendo(true)
+    const r = await lerEtiqueta(img)
+    if (id !== seq.current) return null
+    setLendo(false)
+    const util = r && (r.modelo || r.ref || r.cor || r.tamanho || r.preco_etiqueta != null || r.codigo) ? r : null
+    setEtq(util)
+    return util
+  }, [])
+  const limpar = useCallback(() => { seq.current++; setEtq(null); setLendo(false) }, [])
+  return { etq, setEtq, lendo, ler, limpar }
+}
+
+/** Tamanho e cor lidos na etiqueta → item da grade do site (ROSE casa com Rosê). */
+function skuDaEtiqueta(grade: SkuSite[], e: LeituraEtiqueta | null): SkuSite | undefined {
+  if (!e?.tamanho) return undefined
+  const t = tamanhoDoSite(e.tamanho)
+  const doTam = grade.filter((k) => tamanhoDoSite(k.tamanho) === t)
+  return doTam.find((k) => mesmaPalavra(k.cor, e.cor)) ?? doTam[0]
+}
+/** Quanto um produto do site combina com a etiqueta: tipo no nome (2), cor na grade (1), tamanho na grade (1). */
+function pontosEtiqueta(c: CandidatoSite, e: LeituraEtiqueta | null): number {
+  if (!e) return 0
+  const sa = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  let p = 0
+  if (e.tipo && sa(c.nome).includes(sa(e.tipo))) p += 2
+  if (e.cor && c.skus.some((k) => mesmaPalavra(k.cor, e.cor))) p += 1
+  if (e.tamanho && c.skus.some((k) => tamanhoDoSite(k.tamanho) === tamanhoDoSite(e.tamanho))) p += 1
+  return p
+}
+const nomeDaEtiqueta = (e: LeituraEtiqueta | null) => [e?.tipo, e?.modelo].filter(Boolean).join(' ')
+const termoTitulo = (t: string) => t.replace(/(^|\s)(\p{L})/gu, (_, a: string, b: string) => a + b.toUpperCase())
+
+/** Cartão logo abaixo do campo de leitura quando o código não está no sistema: o que foi lido e o próximo passo. */
+function CartaoNaoEncontrado({ codigo, etq, lendo, onCorrigir, onBuscarSite, onCadastrar, rotuloCadastrar = 'Cadastrar nova peça', extra }: {
+  codigo: string; etq: LeituraEtiqueta | null; lendo: boolean; onCorrigir: (e: LeituraEtiqueta) => void
+  onBuscarSite: () => void; onCadastrar: () => void; rotuloCadastrar?: string; extra?: React.ReactNode
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [editar, setEditar] = useState(false)
+  const [e, setE] = useState<LeituraEtiqueta | null>(etq)
+  useEffect(() => { setE(etq) }, [etq])
+  useEffect(() => { ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }, [codigo])
+  const termo = termosDaEtiqueta(etq)[0]
+  const up = (k: keyof LeituraEtiqueta, v: string) => setE((x) => ({ ...(x ?? { tipo: null, modelo: null, ref: null, cor: null, preco_etiqueta: null, tamanho: null, codigo: null, texto_bruto: '' }),
+    [k]: k === 'preco_etiqueta' ? num(v) : (v.trim() || null) }))
+  return (
+    <div className="nao-achado" ref={ref} role="status">
+      <div className="t">{codigo ? <>Não encontrado no sistema: <code>{codigo}</code></> : 'Código de barras não lido na foto.'}</div>
+      {lendo && <div className="mudo">📖 Lendo a etiqueta…</div>}
+      {!lendo && etq && !editar && <button type="button" className="lido" onClick={() => setEditar(true)} title="Toque para corrigir">Lido: {resumoEtiqueta(etq)} <span className="mudo">✎</span></button>}
+      {!lendo && !etq && !editar && <button type="button" className="lido" onClick={() => setEditar(true)}>Nenhum texto lido. Toque para digitar o modelo.</button>}
+      {editar && (
+        <div className="corr">
+          <input placeholder="Tipo (ex.: Blusa)" defaultValue={e?.tipo ?? ''} onChange={(x) => up('tipo', x.target.value)} aria-label="Tipo" />
+          <input placeholder="Modelo (ex.: Ana Beatriz)" defaultValue={e?.modelo ?? ''} onChange={(x) => up('modelo', x.target.value)} aria-label="Modelo" autoFocus />
+          <input placeholder="Ref" defaultValue={e?.ref ?? ''} onChange={(x) => up('ref', x.target.value)} aria-label="Referência" />
+          <input placeholder="Cor" defaultValue={e?.cor ?? ''} onChange={(x) => up('cor', x.target.value)} aria-label="Cor" />
+          <input placeholder="Tamanho" defaultValue={e?.tamanho ?? ''} onChange={(x) => up('tamanho', x.target.value.toUpperCase())} aria-label="Tamanho" />
+          <input placeholder="Preço na etiqueta" inputMode="decimal" defaultValue={e?.preco_etiqueta != null ? txt(e.preco_etiqueta) : ''} onChange={(x) => up('preco_etiqueta', x.target.value)} aria-label="Preço na etiqueta" />
+          <button type="button" className="sec" onClick={() => setEditar(false)}>Cancelar</button>
+          <button type="button" onClick={() => { if (e) onCorrigir(e); setEditar(false) }}>Usar</button>
+        </div>)}
+      <button type="button" className="prim" onClick={onBuscarSite}>{termo ? `🔎 Buscar “${termoTitulo(termo)}” no site do fornecedor` : '🔎 Buscar no site do fornecedor'}</button>
+      <button type="button" className="sec" onClick={onCadastrar}>{rotuloCadastrar}</button>
+      {extra}
+    </div>)
 }
 
 /* ───────────── Captura ───────────── */
@@ -498,6 +583,10 @@ function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCanc
   const [erro, setErro] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
   const [siteAberto, setSiteAberto] = useState(false)
+  const [naoAchado, setNaoAchado] = useState<string | null>(null)   // código lido que não está no sistema ('' = foto sem código)
+  const etq = useEtiqueta()
+  const siteAuto = useRef<string | null>(null)
+  const nomeRef = useRef<HTMLInputElement>(null)
   const [urls, setUrls] = useState<Record<string, string>>({})
   const codigoRef = useRef<HTMLInputElement>(null)
   const raiz = useRef<HTMLDivElement>(null)
@@ -540,8 +629,9 @@ function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCanc
     }
   }
 
-  async function buscar(codigo: string | null, referencia: string | null, formato: string | null = null) {
-    setErro(null); setAviso(null); setPreco(null); setBuscando(true)
+  async function buscar(codigo: string | null, referencia: string | null, formato: string | null = null, daCamera = false) {
+    if (!daCamera) etq.limpar()
+    setErro(null); setAviso(null); setPreco(null); setBuscando(true); setNaoAchado(null)
     try {
       const s = await apiRecebimento.sugerir(ctx.empresa, rec.id, codigo, referencia)
       setSug(s)
@@ -552,7 +642,8 @@ function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCanc
       })
       bipeOk()
       const dicaSite = cfg?.site_url ? ' Use “Buscar no site do fabricante” pelo nome do modelo.' : ''
-      if (!s.encontrado) setAviso((codigo ? 'Código novo: preencha os dados da peça (o código fica aprendido quando a etiqueta for gerada).' : 'Referência não encontrada na planilha do fornecedor.') + dicaSite)
+      if (!s.encontrado && codigo) setNaoAchado(codigo)
+      else if (!s.encontrado) setAviso('Referência não encontrada na planilha do fornecedor.' + dicaSite)
     } catch (e) { bipeErro(); setErro(msg(e)) } finally { setBuscando(false); focarCodigo() }
   }
 
@@ -566,6 +657,17 @@ function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCanc
       }))
     } catch { /* sugestão é ajuda: sem ela a pessoa escolhe o grupo */ }
   }
+
+  // textos lidos da etiqueta preenchem o que está vazio; com fornecedor de site, a busca no site abre sozinha
+  useEffect(() => {
+    const e = etq.etq
+    if (!e || naoAchado === null) return
+    const nome = nomeDaEtiqueta(e)
+    setF((x) => ({ ...x, nome: x.nome.trim() ? x.nome : nome, referencia: x.referencia.trim() ? x.referencia : (e.ref ?? ''), cor: x.cor.trim() ? x.cor : (e.cor ?? ''),
+      tamanho: x.tamanho || (e.tamanho ? tamanhoDoSite(e.tamanho) : '') }))
+    if (nome && !f.nome.trim()) void classificar(nome)
+    if (e.modelo && (site || !rec.fornecedor_parceiro_id) && siteAuto.current !== naoAchado) { siteAuto.current = naoAchado; setSiteAberto(true) }
+  }, [etq.etq, naoAchado]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function sugerirPreco() {
     setErro(null)
@@ -581,12 +683,18 @@ function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCanc
     if (!arquivo) return
     setErro(null); setAviso(null); setEnviandoFoto(true)
     try {
-      const leitura = tipo === 'etiqueta' ? lerCodigoDaFoto(arquivo).catch(() => null) : Promise.resolve(null)
+      const leitura = tipo === 'etiqueta' ? lerFotoEtiqueta(arquivo).catch(() => null) : Promise.resolve(null)
       const [path, lido] = await Promise.all([enviarFotoRecebimento(ctx.empresa, rec.id, arquivo), leitura])
       setF((x) => ({ ...x, fotos: [...x.fotos, { path, tipo }] }))
       if (tipo === 'etiqueta') {
-        if (lido) await buscar(lido.codigo, null, lido.formato)
-        else { bipeErro(); setAviso('Não encontrei código de barras na foto. A foto ficou guardada; digite o código ou tente outra foto mais de perto.') }
+        etq.limpar()
+        const textos = etq.ler(lido?.semCodigo ?? arquivo)   // OCR dos textos em paralelo com a busca pelo código
+        if (lido?.codigo) await buscar(lido.codigo.codigo, null, lido.codigo.formato, true)
+        else {
+          const e = await textos
+          if (e?.codigo) await buscar(e.codigo, null, null, true)
+          else { bipeErro(); setNaoAchado('') }
+        }
       }
     } catch (e) { setErro(msg(e)) } finally { setEnviandoFoto(false); focarCodigo() }
   }
@@ -598,7 +706,7 @@ function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCanc
     setAviso(`Copiei os dados da captura #${ultima.seq}. Confira o tamanho antes de salvar.`)
   }
 
-  function limpar() { setF(vazio(cfg)); setSug(null); setPreco(null); setErro(null); setAviso(null); if (editando) onCancelarEdicao(); focarCodigo() }
+  function limpar() { setF(vazio(cfg)); setSug(null); setPreco(null); setErro(null); setAviso(null); setNaoAchado(null); etq.limpar(); if (editando) onCancelarEdicao(); focarCodigo() }
 
   async function salvar(etiquetar: boolean) {
     setErro(null); setAviso(null)
@@ -609,9 +717,11 @@ function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCanc
     if (janela) janela.document.write('<p style="font-family:sans-serif">Gerando as etiquetas…</p>')
     setSalvando(true)
     try {
-      const c = await apiRecebimento.salvarCaptura(ctx.empresa, rec.id, f.id, paraDados(f))
+      const dados = paraDados(f)
+      if (etq.etq) dados.leitura = { ...(dados.leitura ?? {}), etiqueta: etq.etq }
+      const c = await apiRecebimento.salvarCaptura(ctx.empresa, rec.id, f.id, dados)
       setF((x) => ({ ...x, id: c.id }))
-      if (!etiquetar) { setF(vazio(cfg)); setSug(null); setPreco(null); setAviso(`Captura #${c.seq} salva como pendente.`); onSalvo(); focarCodigo(); return }
+      if (!etiquetar) { setF(vazio(cfg)); setSug(null); setPreco(null); setNaoAchado(null); etq.limpar(); setAviso(`Captura #${c.seq} salva como pendente.`); onSalvo(); focarCodigo(); return }
       const et = await apiRecebimento.etiquetar(ctx.empresa, c.id)
       const ids = et.unidade_ids?.length ? et.unidade_ids : et.unidades.map((u) => u.id)
       const curtos = et.unidades.map((u) => u.numero_curto).filter((n) => n != null).join(', ')
@@ -622,21 +732,21 @@ function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCanc
         imprimirNaJanela(janela, lista, medidas, rodape); marcarImpressas(rec.id, lista.map((x) => x.id))
         impresso = ' Etiqueta enviada para a impressão.'
       } else if (imprimirAqui) impresso = ` ${BLOQUEADA}`
-      setF(vazio(cfg)); setSug(null); setPreco(null)
+      setF(vazio(cfg)); setSug(null); setPreco(null); setNaoAchado(null); etq.limpar()
       setAviso(`Captura #${c.seq} etiquetada (${ids.length} unidade(s)${curtos ? `, nº ${curtos}` : ''}).${impresso}`)
       onSalvo()
     } catch (e) { janela?.close(); bipeErro(); setErro(msg(e)) } finally { setSalvando(false); focarCodigo() }
   }
 
-  function usarDoSite({ candidato: c, fotos, aviso: avisoFotos, marca }: EscolhaSite) {
-    const orig = c.preco_de ?? c.preco
-    const nomeVazio = !f.nome.trim()
+  function usarDoSite({ candidato: c, fotos, aviso: avisoFotos, marca, preco_original }: EscolhaSite) {
+    const orig = preco_original ?? c.preco_de ?? c.preco
+    const nomeVazio = !f.nome.trim() || f.nome.trim() === nomeDaEtiqueta(etq.etq)
     const grade = c.skus.filter((k) => k.tamanho)
-    const confere = f.codigo.trim() ? grade.find((k) => k.ean === f.codigo.trim()) : undefined
+    const confere = (f.codigo.trim() ? grade.find((k) => k.ean === f.codigo.trim()) : undefined) ?? skuDaEtiqueta(grade, etq.etq)
     setF((x) => {
       const y: Form = {
-        ...x, nome: x.nome.trim() ? x.nome : c.nome, referencia: x.referencia.trim() ? x.referencia : (c.referencia ?? ''), marca: x.marca || marca || '',
-        preco_original: orig != null ? txt(orig) : x.preco_original, preco_original_fonte: orig != null ? 'site' : x.preco_original_fonte,
+        ...x, nome: nomeVazio ? c.nome : x.nome, referencia: c.referencia || x.referencia.trim() || etq.etq?.ref || '', marca: x.marca || marca || '',
+        preco_original: orig != null ? txt(orig) : x.preco_original, preco_original_fonte: orig != null ? (preco_original != null && preco_original === etq.etq?.preco_etiqueta && preco_original !== (c.preco_de ?? c.preco) ? 'etiqueta' : 'site') : x.preco_original_fonte,
         preco_original_url: c.url, cor: x.cor.trim() ? x.cor : (c.cores.length === 1 ? c.cores[0] : ''), grade,
         fotos: [...x.fotos, ...fotos.filter((p) => !x.fotos.some((q) => q.path === p.path))],
       }
@@ -666,13 +776,17 @@ function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCanc
         <button type="button" className="sec" disabled={!f.codigo.trim() || buscando} onClick={() => void buscar(f.codigo.trim(), null)}>Buscar</button>
       </div>
       <div className="cam">
-        {window.isSecureContext && <LerEtiqueta rotulo="📷 Ler pela câmera" formatos={FORMATOS_FABRICANTE} onLer={(c) => { if (c) void buscar(c, null) }} />}
+        {window.isSecureContext && <LerEtiqueta rotulo="📷 Ler pela câmera" formatos={FORMATOS_FABRICANTE} onQuadro={(q) => { etq.limpar(); void etq.ler(q) }} onLer={(c) => { if (c) void buscar(c, null, null, true) }} />}
         <label className="botao-cam" title="Tira a foto da etiqueta do fabricante, lê o código de barras e guarda a foto">🏷 Foto da etiqueta
           <input type="file" accept="image/*" capture="environment" disabled={enviandoFoto} onChange={(e) => { void foto(e.target.files?.[0], 'etiqueta'); e.target.value = '' }} /></label>
         <label className="botao-cam">👕 Foto da peça
           <input type="file" accept="image/*" capture="environment" disabled={enviandoFoto} onChange={(e) => { void foto(e.target.files?.[0], 'peca'); e.target.value = '' }} /></label>
         {enviandoFoto && <span className="mudo">enviando foto…</span>}
       </div>
+      {naoAchado !== null && !editando && (
+        <CartaoNaoEncontrado codigo={naoAchado} etq={etq.etq} lendo={etq.lendo} onCorrigir={(e) => { etq.setEtq(e); siteAuto.current = null }}
+          onBuscarSite={() => setSiteAberto(true)} rotuloCadastrar="Preencher os dados à mão"
+          onCadastrar={() => { setNaoAchado(null); setTimeout(() => { nomeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); nomeRef.current?.focus() }, 50) }} />)}
       {f.fotos.length > 0 && (
         <div className="fotos">{f.fotos.map((p) => (
           <span key={p.path} className="ft">
@@ -683,7 +797,7 @@ function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCanc
       {aviso && <div className="aviso" role="status">{aviso}</div>}
 
       <div className="g">
-        <label className="campo s2"><span>Nome do modelo</span><input value={f.nome} onChange={(e) => set('nome', e.target.value)} onBlur={() => void classificar()} placeholder="Ex.: Camisa Tarsila linho" /></label>
+        <label className="campo s2"><span>Nome do modelo</span><input ref={nomeRef} value={f.nome} onChange={(e) => set('nome', e.target.value)} onBlur={() => void classificar()} placeholder="Ex.: Camisa Tarsila linho" /></label>
         <Campo rotulo="Referência do fabricante">
           <div className="linha"><input value={f.referencia} onChange={(e) => set('referencia', e.target.value)} />
             <button type="button" className="sec" disabled={!f.referencia.trim() || buscando} onClick={() => void buscar(null, f.referencia.trim())} title="Buscar pela referência na planilha do fornecedor">Buscar pela referência</button></div>
@@ -709,6 +823,7 @@ function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCanc
               <option value="">Fonte…</option>{Object.entries(FONTE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
           {(site || !rec.fornecedor_parceiro_id) && <button type="button" className="link" style={{ alignSelf: 'flex-start', padding: 0, minHeight: 44 }} onClick={() => setSiteAberto(true)}>🔎 Buscar no site do fabricante</button>}
           {f.preco_original_url && <small><a href={f.preco_original_url} target="_blank" rel="noreferrer">Abrir a página usada ↗</a></small>}
+          {etq.etq?.preco_etiqueta != null && txt(etq.etq.preco_etiqueta) !== f.preco_original && <button type="button" className="link" style={{ padding: 0, alignSelf: 'flex-start' }} onClick={() => setF((x) => ({ ...x, preco_original: txt(etq.etq!.preco_etiqueta), preco_original_fonte: 'etiqueta' }))}>Usar {brl(etq.etq.preco_etiqueta)} da etiqueta?</button>}
         </div>
         <div className="campo"><span>Custo unitário</span>
           <input inputMode="decimal" value={f.custo} onChange={(e) => set('custo', e.target.value)} placeholder="0,00" />
@@ -733,7 +848,7 @@ function FormCaptura({ ctx, rec, imprimirAqui, editando, ultima, onSalvo, onCanc
         <button type="button" className="sec" disabled={salvando} onClick={limpar}>{editando ? 'Cancelar edição' : 'Limpar'}</button>
       </div>
       {siteAberto && (
-        <ModalSite ctx={ctx} recebimento={rec.id} parceiro={rec.fornecedor_parceiro_id} termoInicial={termo} codigo={f.codigo.trim()}
+        <ModalSite ctx={ctx} recebimento={rec.id} parceiro={rec.fornecedor_parceiro_id} termoInicial={termo} codigo={f.codigo.trim()} termos={termosDaEtiqueta(etq.etq)} etiqueta={etq.etq}
           onEscolher={usarDoSite} onFechar={() => { setSiteAberto(false); focarCodigo() }} />)}
     </div>
   )
@@ -769,6 +884,10 @@ function FormInventario({ ctx, rec, imprimirAqui, onSalvo }: { ctx: Contexto; re
   const [erro, setErro] = useState<string | null>(null)
   const [resultado, setResultado] = useState<string | null>(null)
   const [siteAberto, setSiteAberto] = useState(false)
+  const [naoAchado, setNaoAchado] = useState<string | null>(null)
+  const [porNome, setPorNome] = useState(false)
+  const etq = useEtiqueta()
+  const auto = useRef<string | null>(null)
   const codigoRef = useRef<HTMLInputElement>(null)
   const qtdRef = useRef<HTMLInputElement>(null)
   const raiz = useRef<HTMLDivElement>(null)
@@ -791,6 +910,7 @@ function FormInventario({ ctx, rec, imprimirAqui, onSalvo }: { ctx: Contexto; re
   }, [])
 
   function limpar(manterResultado = false) {
+    setNaoAchado(null); setPorNome(false); etq.limpar()
     setTexto(''); setRes(null); setItem(null); setNova(null); setQtd('1'); setTamanho(''); setPreco(''); setOutroTam(false); setEan(null); setErro(null)
     if (!manterResultado) setResultado(null)
     focarCodigo()
@@ -801,10 +921,11 @@ function FormInventario({ ctx, rec, imprimirAqui, onSalvo }: { ctx: Contexto; re
     focarQtd()
   }
 
-  async function buscar(bruto: string) {
+  async function buscar(bruto: string, daCamera = false) {
     const t = codigoLido(bruto).trim()
     if (t.length < 2) return
-    setErro(null); setResultado(null); setItem(null); setNova(null); setBuscando(true); setTexto(t)
+    if (!daCamera) etq.limpar()
+    setErro(null); setResultado(null); setItem(null); setNova(null); setBuscando(true); setTexto(t); setNaoAchado(null); setPorNome(false)
     try {
       const r = await apiRecebimento.inventarioBuscar(ctx.empresa, t, rec.id)
       setRes({ ...r, termo: t })
@@ -812,7 +933,7 @@ function FormInventario({ ctx, rec, imprimirAqui, onSalvo }: { ctx: Contexto; re
       if (ehEan(t)) setEan(r.itens.length === 0 || r.modo === 'codigo_barras' ? t : null)
       else if (porCodigo) setEan(null)      // busca pelo nome mantém o código de barras lido antes, para ligar à peça escolhida
       if (r.itens.length === 1) { bipeOk(); selecionar(r.itens[0]); return }
-      if (r.itens.length === 0) bipeErro(); else bipeOk()
+      if (r.itens.length === 0) { bipeErro(); setNaoAchado(t) } else bipeOk()
       focarCodigo()
     } catch (e) { bipeErro(); setErro(msg(e)); focarCodigo() } finally { setBuscando(false) }
   }
@@ -821,11 +942,30 @@ function FormInventario({ ctx, rec, imprimirAqui, onSalvo }: { ctx: Contexto; re
     if (!arquivo) return
     setErro(null); setLendoFoto(true)
     try {
-      const lido = await lerCodigoDaFoto(arquivo).catch(() => null)
-      if (lido) await buscar(lido.codigo)
-      else { bipeErro(); setErro('Não encontrei código na foto. Tente mais de perto, com a etiqueta reta e bem iluminada.') }
+      const lido = await lerFotoEtiqueta(arquivo).catch(() => null)
+      etq.limpar()
+      const textos = etq.ler(lido?.semCodigo ?? arquivo)
+      if (lido?.codigo) { await buscar(lido.codigo.codigo, true); return }
+      const e = await textos
+      if (e?.codigo) await buscar(e.codigo, true)
+      else if (e?.modelo) await buscar(nomeDaEtiqueta(e) || e.modelo, true)
+      else { bipeErro(); setErro('Não encontrei código nem textos na foto. Tente mais de perto, com a etiqueta reta e bem iluminada.') }
     } finally { setLendoFoto(false) }
   }
+
+  // código não achado + textos lidos: procura pelo nome lido no sistema; se não houver, abre a busca no site do fornecedor
+  useEffect(() => {
+    const e = etq.etq
+    if (!e?.modelo || naoAchado === null || item || nova || auto.current === `${naoAchado}|${e.modelo}`) return
+    auto.current = `${naoAchado}|${e.modelo}`
+    void (async () => {
+      try {
+        const r = await apiRecebimento.inventarioBuscar(ctx.empresa, e.modelo!, rec.id)
+        if (r.itens.length) { setRes({ ...r, termo: e.modelo! }); setPorNome(true); return }
+      } catch { /* segue para o site */ }
+      setSiteAberto(true)
+    })()
+  }, [etq.etq, naoAchado]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function classificarNova(nome: string) {
     if (!nome.trim()) return
@@ -841,23 +981,27 @@ function FormInventario({ ctx, rec, imprimirAqui, onSalvo }: { ctx: Contexto; re
   function cadastrarNova(base?: Partial<NovaPeca>) {
     const nome = base?.nome ?? (res && !pareceCodigo(res.termo) ? res.termo : '')
     setItem(null); setOutroTam(false); setQtd('1'); setPreco(''); setTamanho('')
-    const n = { ...novaVazia(nome, rec.fornecedor_cfg?.marca_padrao ?? ''), ...base }
+    const e = etq.etq
+    const n = { ...novaVazia(nome || nomeDaEtiqueta(e), rec.fornecedor_cfg?.marca_padrao ?? ''), cor: e?.cor ?? '', referencia: e?.ref ?? '', ...base }
+    if (e?.tamanho && !base?.grade?.length) setTimeout(() => setTamanho(tamanhoDoSite(e.tamanho)), 0)
     setNova(n)
     if (n.nome && !n.grupo_id) void classificarNova(n.nome)
   }
 
   function abrirSite() { setErro(null); setSiteAberto(true) }
 
-  function usarDoSite({ candidato: c, fotos, aviso, marca }: EscolhaSite) {
+  function usarDoSite({ candidato: c, fotos, aviso, marca, preco_original }: EscolhaSite) {
     setSiteAberto(false)
-    const orig = c.preco_de ?? c.preco
+    const orig = preco_original ?? c.preco_de ?? c.preco
     const grade = c.skus.filter((k) => k.tamanho)
-    const confere = ean ? grade.find((k) => k.ean === ean) : undefined
+    const confere = (ean ? grade.find((k) => k.ean === ean) : undefined) ?? skuDaEtiqueta(grade, etq.etq)
     cadastrarNova({
-      nome: c.nome, referencia: c.referencia ?? '', cor: confere?.cor ?? (c.cores.length === 1 ? c.cores[0] : ''), fotos, grade, ...(marca ? { marca } : {}),
-      preco_original: orig != null ? txt(orig) : '', preco_original_fonte: orig != null ? 'site' : '', preco_original_url: c.url,
+      nome: c.nome, referencia: c.referencia || etq.etq?.ref || '', cor: confere?.cor ?? (c.cores.length === 1 ? c.cores[0] : etq.etq?.cor ?? ''), fotos, grade, ...(marca ? { marca } : {}),
+      preco_original: orig != null ? txt(orig) : '', preco_original_fonte: orig != null ? (preco_original != null && preco_original === etq.etq?.preco_etiqueta && preco_original !== (c.preco_de ?? c.preco) ? 'etiqueta' : 'site') : '', preco_original_url: c.url,
     })
     if (confere) escolherSku(confere)
+    else if (etq.etq?.tamanho) setTamanho(tamanhoDoSite(etq.etq.tamanho))
+    setNaoAchado(null)
     setResultado(null)
     if (aviso) setErro(aviso)
   }
@@ -895,6 +1039,7 @@ function FormInventario({ ctx, rec, imprimirAqui, onSalvo }: { ctx: Contexto; re
       codigo_barras: ean, tipo_codigo: ean ? tipoPorCodigo(ean) : null, fotos: nova!.fotos,
       ...(nova!.ean_site ? { leitura: { ean_site: nova!.ean_site } } : {}),
     }
+    if (etq.etq) dados.leitura = { ...(dados.leitura ?? {}), etiqueta: etq.etq }
     const janela = imprimirAqui ? abrirJanelaRolo() : null
     if (janela) janela.document.write('<p style="font-family:sans-serif">Gerando as etiquetas…</p>')
     setSalvando(true)
@@ -938,17 +1083,20 @@ function FormInventario({ ctx, rec, imprimirAqui, onSalvo }: { ctx: Contexto; re
         <button type="button" disabled={buscando || texto.trim().length < 2} onClick={() => void buscar(texto)}>Buscar</button>
       </div>
       <div className="inv-cam">
-        {window.isSecureContext && <LerEtiqueta rotulo="📷 Câmera" formatos={FORMATOS_FABRICANTE} onLer={(c) => { if (c) void buscar(c) }} />}
+        {window.isSecureContext && <LerEtiqueta rotulo="📷 Câmera" formatos={FORMATOS_FABRICANTE} onQuadro={(q) => { etq.limpar(); void etq.ler(q) }} onLer={(c) => { if (c) void buscar(c, true) }} />}
         <label className="botao-cam" title="Tira uma foto da etiqueta e lê o QR ou o código de barras">🏷 {lendoFoto ? 'Lendo…' : window.isSecureContext ? 'Foto do código' : '📷 Foto do código'}
           <input type="file" accept="image/*" capture="environment" disabled={lendoFoto} onChange={(e) => { void fotoCodigo(e.target.files?.[0]); e.target.value = '' }} /></label>
       </div>
       {resultado && <div className="resultado" role="status">✓ {resultado}</div>}
       {erro && <div className="erro" role="alert">{erro}</div>}
-      {ean && !escolhido && res && <div className="aviso">Código de barras <code>{ean}</code> ainda não está no sistema. Busque a peça pelo nome (o código fica ligado a ela) ou cadastre uma nova.</div>}
+      {naoAchado !== null && !escolhido && (
+        <CartaoNaoEncontrado codigo={naoAchado} etq={etq.etq} lendo={etq.lendo} onCorrigir={(e) => { etq.setEtq(e); auto.current = null }}
+          onBuscarSite={abrirSite} onCadastrar={() => cadastrarNova()}
+          extra={ean ? <small className="mudo">Se achar a peça pelo nome, o código {ean} fica ligado a ela.</small> : undefined} />)}
 
-      {res && !escolhido && res.itens.length > 1 && (
+      {res && !escolhido && (res.itens.length > 1 || (porNome && res.itens.length > 0)) && (
         <div className="itens">
-          <span className="mudo">{res.itens.length} resultados{res.itens.length >= 40 ? ' (os 40 primeiros; refine o nome)' : ''}. Toque na peça:</span>
+          <span className="mudo">{porNome ? `Peças do sistema com o nome lido “${res.termo}”` : `${res.itens.length} resultados`}{res.itens.length >= 40 ? ' (os 40 primeiros; refine o nome)' : ''}. Toque na peça:</span>
           {res.itens.map((i) => (
             <button key={i.variacao_id} type="button" className="item" onClick={() => selecionar(i)}>
               <span className="tam">{tamLabel(i.tamanho)}</span>
@@ -956,15 +1104,6 @@ function FormInventario({ ctx, rec, imprimirAqui, onSalvo }: { ctx: Contexto; re
               <span className="qt">no sistema<strong>{i.unidades_disponiveis}</strong>{i.conferidas_nesta > 0 && <>contadas {i.conferidas_nesta}</>}</span>
             </button>))}
         </div>)}
-      {res && !escolhido && res.itens.length === 0 && (
-        <div className="aviso" style={{ marginTop: '.6rem' }}>
-          <div>Não achei “{res.termo}” no sistema.</div>
-          <div className="inv-cam">
-            <button type="button" onClick={() => cadastrarNova()}>➕ Cadastrar nova peça</button>
-            <button type="button" className="sec" onClick={abrirSite}>🔎 Buscar no site do fornecedor</button>
-          </div>
-        </div>)}
-
       {item && (
         <div className="itens">
           <div className="item sel" style={{ cursor: 'default' }}>
@@ -984,7 +1123,8 @@ function FormInventario({ ctx, rec, imprimirAqui, onSalvo }: { ctx: Contexto; re
           <Campo rotulo="Cor"><input value={nova.cor} onChange={(e) => setN('cor', e.target.value)} /></Campo>
           <Campo rotulo="Condição"><select value={nova.condicao} onChange={(e) => setN('condicao', e.target.value as NovaPeca['condicao'])}><option value="usada">Usada</option><option value="nova">Nova</option></select></Campo>
           <div className="campo"><span>Preço original (opcional)</span><input inputMode="decimal" value={nova.preco_original} onChange={(e) => setNova((x) => (x ? { ...x, preco_original: e.target.value, preco_original_fonte: x.preco_original_fonte || 'manual' } : x))} placeholder="0,00" />
-            {nova.preco_original_url && <small><a href={nova.preco_original_url} target="_blank" rel="noreferrer">Página do site ↗</a></small>}</div>
+            {nova.preco_original_url && <small><a href={nova.preco_original_url} target="_blank" rel="noreferrer">Página do site ↗</a></small>}
+            {etq.etq?.preco_etiqueta != null && txt(etq.etq.preco_etiqueta) !== nova.preco_original && <button type="button" className="link" style={{ padding: 0, alignSelf: 'flex-start' }} onClick={() => setNova((x) => (x ? { ...x, preco_original: txt(etq.etq!.preco_etiqueta), preco_original_fonte: 'etiqueta' } : x))}>Usar {brl(etq.etq.preco_etiqueta)} da etiqueta?</button>}</div>
           {nova.fotos.length > 0 && <div className="campo s2"><span>Fotos do site</span><FotosMini fotos={nova.fotos} onTirar={(p) => setN('fotos', nova.fotos.filter((x) => x.path !== p))} /></div>}
           <div className="campo s2"><button type="button" className="link" style={{ padding: 0, alignSelf: 'flex-start' }} onClick={abrirSite}>🔎 Buscar no site do fornecedor</button></div>
         </div>)}
@@ -1030,7 +1170,7 @@ function FormInventario({ ctx, rec, imprimirAqui, onSalvo }: { ctx: Contexto; re
         </>)}
 
       {siteAberto && (
-        <ModalSite ctx={ctx} recebimento={rec.id} parceiro={rec.fornecedor_parceiro_id} termoInicial={termoSite} codigo={ean ?? ''}
+        <ModalSite ctx={ctx} recebimento={rec.id} parceiro={rec.fornecedor_parceiro_id} termoInicial={termoSite} codigo={ean ?? ''} termos={termosDaEtiqueta(etq.etq)} etiqueta={etq.etq}
           onEscolher={usarDoSite} onFechar={() => { setSiteAberto(false); focarCodigo() }} />)}
     </div>
   )
@@ -1146,17 +1286,21 @@ function ListaCapturas({ ctx, rec, pode, impressas, onImpresso, onEditar, onMudo
 /* ───────────── Busca no site do fabricante ───────────── */
 
 /** Escolha feita no site: as fotos já vêm gravadas no armazenamento do CRM (ou, se não deu, como link). */
-interface EscolhaSite { candidato: CandidatoSite; fotos: Foto[]; aviso: string | null; marca: string | null }
+interface EscolhaSite { candidato: CandidatoSite; fotos: Foto[]; aviso: string | null; marca: string | null; preco_original: number | null }
 
-function ModalSite({ ctx, recebimento, parceiro, termoInicial, codigo, onEscolher, onFechar }: {
-  ctx: Contexto; recebimento: string; parceiro: string | null; termoInicial: string; codigo: string; onEscolher: (e: EscolhaSite) => void; onFechar: () => void
+function ModalSite({ ctx, recebimento, parceiro, termoInicial, codigo, termos = [], etiqueta = null, onEscolher, onFechar }: {
+  ctx: Contexto; recebimento: string; parceiro: string | null; termoInicial: string; codigo: string
+  /** termos lidos da etiqueta, do mais específico ao mais amplo: tentados em ordem até achar */
+  termos?: string[]; etiqueta?: LeituraEtiqueta | null
+  onEscolher: (e: EscolhaSite) => void; onFechar: () => void
 }) {
+  const [fontePreco, setFontePreco] = useState<'site' | 'etiqueta'>('site')
   // sem fornecedor na sessão (inventário): escolhe entre os fornecedores configurados; com um só, já vem escolhido
   const forns = useCarregar(() => (parceiro ? Promise.resolve([] as FornecedorRec[]) : apiRecebimento.fornecedores(ctx.empresa, '')), [ctx.empresa, parceiro])
   const configurados = (forns.dados ?? []).filter((f) => f.tem_cfg)
   const [forn, setForn] = useState<string | null>(parceiro)
   useEffect(() => { if (!parceiro && !forn && configurados.length === 1) setForn(configurados[0].id) }, [parceiro, forn, configurados])
-  const [termo, setTermo] = useState(termoInicial.trim())
+  const [termo, setTermo] = useState((termos[0] ?? termoInicial).trim())
   const [res, setRes] = useState<BuscaSite | null>(null)
   const [semCodigo, setSemCodigo] = useState<string | null>(null)
   const [carregando, setCarregando] = useState(false)
@@ -1172,10 +1316,14 @@ function ModalSite({ ctx, recebimento, parceiro, termoInicial, codigo, onEscolhe
     if (t.trim().length < 2) { setErro('Digite o nome do modelo (ex.: Irene, Tarsila).'); nomeRef.current?.focus(); return null }
     setErro(null); setCarregando(true); setSel(null)
     try {
-      const r = await apiRecebimento.buscarSite(ctx.empresa, p, t.trim())
+      const bruto = await apiRecebimento.buscarSite(ctx.empresa, p, t.trim())
+      // o que mais combina com a etiqueta (tipo, cor, tamanho) vem primeiro
+      const r = { ...bruto, candidatos: [...bruto.candidatos].sort((a, b) => pontosEtiqueta(b, etiqueta) - pontosEtiqueta(a, etiqueta)) }
       setRes(r)
       const i = codigo ? r.candidatos.findIndex((c) => c.skus.some((x) => x.ean === codigo)) : -1
+      const top = r.candidatos.filter((c) => pontosEtiqueta(c, etiqueta) >= 4)
       if (i >= 0) escolher(i, r); else if (r.candidatos.length === 1) escolher(0, r)
+      else if (top.length === 1) escolher(r.candidatos.indexOf(top[0]), r)
       return r
     } catch (e) { setErro(msg(e)); return null } finally { setCarregando(false) }
   }
@@ -1188,6 +1336,13 @@ function ModalSite({ ctx, recebimento, parceiro, termoInicial, codigo, onEscolhe
       if (r && !r.aviso) setSemCodigo(codigo)
       if (!r || r.aviso) return
     }
+    // textos da etiqueta: "ana beatriz", depois "blusa ana beatriz", depois "ana"
+    for (const t of termos) {
+      setTermo(t)
+      const r = await buscar(t, p)
+      if (!r || r.aviso || r.candidatos.length > 0) return
+    }
+    if (termos.length) return
     if (termoInicial.trim().length >= 2) await buscar(termoInicial, p)
     else setTimeout(() => nomeRef.current?.focus(), 50)
   }
@@ -1213,7 +1368,9 @@ function ModalSite({ ctx, recebimento, parceiro, termoInicial, codigo, onEscolhe
       }
     }
     setGravando(false)
-    onEscolher({ candidato: c, fotos: lista, aviso, marca: configurados.find((f) => f.id === forn)?.marca_padrao ?? null })
+    const pe = etiqueta?.preco_etiqueta ?? null
+    onEscolher({ candidato: c, fotos: lista, aviso, marca: configurados.find((f) => f.id === forn)?.marca_padrao ?? null,
+      preco_original: fontePreco === 'etiqueta' && pe != null ? pe : (c.preco_de ?? c.preco) })
   }
   const c = sel != null ? res?.candidatos[sel] : null
   return (
@@ -1241,12 +1398,14 @@ function ModalSite({ ctx, recebimento, parceiro, termoInicial, codigo, onEscolhe
           <ul className="site-lista">
             {res.candidatos.map((x, i) => {
               const confere = codigo && x.skus.find((k) => k.ean === codigo)
+              const combina = pontosEtiqueta(x, etiqueta)
               return (
                 <li key={x.url}>
                   <button type="button" className={`site-item${sel === i ? ' sel' : ''}`} onClick={() => escolher(i)}>
                     {x.fotos[0] ? <img src={x.fotos[0]} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <span className="sem" />}
                     <span>
                       <strong>{x.nome}</strong>
+                      {combina >= 2 && <small className="mudo">{combina >= 4 ? '✓ combina com a etiqueta (tipo, cor e tamanho)' : '≈ parecido com a etiqueta'}</small>}
                       <div className="preco">{x.preco != null ? brl(x.preco) : 'sem preço'}{x.preco_de != null && <span className="mudo"> · de {brl(x.preco_de)}</span>}</div>
                       <div className="mudo">{[x.referencia && `ref. ${x.referencia}`, x.cores.join('/'), x.tamanhos.join(' ')].filter(Boolean).join(' · ')}</div>
                       {x.disponivel === false && <div className="mudo">esgotado no site</div>}
@@ -1255,6 +1414,13 @@ function ModalSite({ ctx, recebimento, parceiro, termoInicial, codigo, onEscolhe
                   </button>
                   {sel === i && (
                     <div className="site-det">
+                      {etiqueta && (etiqueta.cor || etiqueta.tamanho) && <div className="mudo">Da etiqueta: {[etiqueta.cor, etiqueta.tamanho].filter(Boolean).join(' · ')} (vai marcado na grade, se o site tiver)</div>}
+                      {etiqueta?.preco_etiqueta != null && (
+                        <div className="linha" role="group" aria-label="Preço original">
+                          <span className="mudo">Preço original:</span>
+                          <button type="button" className={fontePreco === 'site' ? '' : 'sec'} onClick={() => setFontePreco('site')}>Site {brl(x.preco_de ?? x.preco)}</button>
+                          <button type="button" className={fontePreco === 'etiqueta' ? '' : 'sec'} onClick={() => setFontePreco('etiqueta')}>Etiqueta {brl(etiqueta.preco_etiqueta)}?</button>
+                        </div>)}
                       {x.fotos.length > 0 && (
                         <>
                           <div className="mudo">Fotos para a peça (toque para tirar ou pôr):</div>

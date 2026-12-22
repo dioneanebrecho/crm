@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom'
 // baixa sob demanda um leitor em WebAssembly, servido pelo próprio painel: nenhuma imagem sai do aparelho.
 const FORMATOS = ['qr_code', 'code_128', 'code_39', 'ean_13']
 
-interface Detectado { rawValue: string; format?: string }
+interface Detectado { rawValue: string; format?: string; boundingBox?: DOMRectReadOnly }
 interface Detector { detect: (origem: CanvasImageSource) => Promise<Detectado[]> }
 type ConstrutorNativo = new (o: { formats: string[] }) => Detector
 interface JanelaComDetector extends Window { BarcodeDetector?: ConstrutorNativo & { getSupportedFormats?: () => Promise<string[]> } }
@@ -45,7 +45,29 @@ function bipe(hz: number, ms: number) {
 export function bipeOk() { bipe(1320, 90); navigator.vibrate?.(80) }
 export function bipeErro() { bipe(220, 260); navigator.vibrate?.([80, 60, 80]) }
 
-export function LeitorCodigo({ onLer, onFechar, ocupado, formatos }: { onLer: (codigo: string) => void; onFechar: () => void; ocupado: boolean; formatos?: string[] }) {
+/** Copia a imagem (até 1600 px) e cobre de branco o código de barras já lido: as barras confundem a leitura dos textos. */
+export function imagemSemCodigo(fonte: CanvasImageSource, largura: number, altura: number, caixa?: DOMRectReadOnly | null): Promise<Blob | null> {
+  const k = Math.min(1, 1600 / Math.max(largura, altura, 1))
+  const c = document.createElement('canvas')
+  c.width = Math.round(largura * k); c.height = Math.round(altura * k)
+  const g = c.getContext('2d')
+  if (!g) return Promise.resolve(null)
+  g.drawImage(fonte, 0, 0, c.width, c.height)
+  if (caixa && caixa.width > 0) {
+    // um pouco para os lados e para baixo, para cobrir também os números impressos sob as barras
+    const x = (caixa.x - caixa.width * 0.06) * k, y = (caixa.y - caixa.height * 0.1) * k
+    g.fillStyle = '#fff'; g.fillRect(x, y, caixa.width * 1.12 * k, caixa.height * 1.55 * k)
+  }
+  return new Promise((ok) => c.toBlob((b) => ok(b), 'image/jpeg', 0.85))
+}
+
+export function LeitorCodigo({ onLer, onFechar, ocupado, formatos, onQuadro }: {
+  onLer: (codigo: string) => void; onFechar: () => void; ocupado: boolean; formatos?: string[]
+  /** Recebe o quadro da câmera no momento da leitura (sem as barras), para ler os textos da etiqueta. */
+  onQuadro?: (quadro: Blob) => void
+}) {
+  const quadroRef = useRef(onQuadro)
+  quadroRef.current = onQuadro
   const video = useRef<HTMLVideoElement>(null)
   const ultimo = useRef<{ codigo: string; em: number }>({ codigo: '', em: 0 })
   const ocupadoRef = useRef(ocupado)
@@ -106,11 +128,14 @@ export function LeitorCodigo({ onLer, onFechar, ocupado, formatos }: { onLer: (c
           try {
             const achados = await detector.detect(v)
             const codigo = achados[0]?.rawValue?.trim()
+            const caixa = achados[0]?.boundingBox ?? null
             if (!codigo) return
             const agora = Date.now()
             // a câmera lê o mesmo código muitas vezes por segundo: só vale de novo depois de 2,5 s
             if (ultimo.current.codigo === codigo && agora - ultimo.current.em < 2500) return
             ultimo.current = { codigo, em: agora }
+            // o quadro é copiado antes de avisar a leitura (quem usa pode fechar a câmera em seguida)
+            if (quadroRef.current) { const q = quadroRef.current; void imagemSemCodigo(v, v.videoWidth, v.videoHeight, caixa).then((b) => { if (b) q(b) }) }
             onLer(codigo)
           } catch { /* quadro ruim: tenta no próximo */ }
         }, 250)
@@ -162,11 +187,16 @@ export const FORMATOS_FABRICANTE = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_1
 
 /** Lê o código de barras de uma foto (tirada pelo input de arquivo com a câmera traseira; funciona em http, sem getUserMedia). */
 export async function lerCodigoDaFoto(arquivo: Blob): Promise<{ codigo: string; formato: string | null } | null> {
-  const { detector } = await criarDetector(FORMATOS_FABRICANTE)
+  return (await lerFotoEtiqueta(arquivo)).codigo
+}
+
+/** Foto da etiqueta: lê o código de barras e devolve também a imagem sem as barras, para a leitura dos textos. */
+export async function lerFotoEtiqueta(arquivo: Blob): Promise<{ codigo: { codigo: string; formato: string | null } | null; semCodigo: Blob | null }> {
   const bmp = await createImageBitmap(arquivo)
   try {
-    const achados = await detector.detect(bmp)
-    const a = achados.find((x) => x.rawValue?.trim())
-    return a ? { codigo: a.rawValue.trim(), formato: a.format ?? null } : null
+    let a: Detectado | undefined
+    try { const { detector } = await criarDetector(FORMATOS_FABRICANTE); a = (await detector.detect(bmp)).find((x) => x.rawValue?.trim()) } catch { /* sem leitor: segue só com os textos */ }
+    const semCodigo = await imagemSemCodigo(bmp, bmp.width, bmp.height, a?.boundingBox ?? null)
+    return { codigo: a ? { codigo: a.rawValue.trim(), formato: a.format ?? null } : null, semCodigo }
   } finally { bmp.close() }
 }
